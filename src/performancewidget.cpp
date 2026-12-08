@@ -121,6 +121,30 @@ namespace
 
 PerformanceWidget *PerformanceWidget::s_instance = nullptr;
 
+namespace
+{
+    //! The detail stack asks only for the room of the page shown, so a page
+    //! with many graphs (a GPU's engines) does not make every page tall.
+    class CurrentPageStack : public QStackedWidget
+    {
+        public:
+            explicit CurrentPageStack(QWidget *parent) : QStackedWidget(parent)
+            {
+                connect(this, &QStackedWidget::currentChanged, this, [this]() { this->updateGeometry(); });
+            }
+
+            QSize sizeHint() const override
+            {
+                return this->currentWidget() ? this->currentWidget()->sizeHint() : QStackedWidget::sizeHint();
+            }
+
+            QSize minimumSizeHint() const override
+            {
+                return this->currentWidget() ? this->currentWidget()->minimumSizeHint() : QStackedWidget::minimumSizeHint();
+            }
+    };
+}
+
 PerformanceWidget::PerformanceWidget(QWidget *parent) : QWidget(parent), ui(new Ui::PerformanceWidget)
 {
     s_instance = this;
@@ -129,7 +153,7 @@ PerformanceWidget::PerformanceWidget(QWidget *parent) : QWidget(parent), ui(new 
     Metrics::Get();
 
     this->m_sidePanel = new Perf::SidePanel(this);
-    this->m_stack = new QStackedWidget(this);
+    this->m_stack = new CurrentPageStack(this);
     this->m_cpuDetail = new Perf::CpuDetailWidget(this);
     this->m_memDetail = new Perf::MemoryDetailWidget(this);
     this->m_swapDetail = new Perf::SwapDetailWidget(this);

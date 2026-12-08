@@ -65,6 +65,7 @@ SOURCES += \
     perf/memorybar.cpp \
     perf/memorydetailwidget.cpp \
     win7/applicationspage.cpp \
+    win7/apptheme.cpp \
     win7/kwinwindows.cpp \
     win7/networkingpage.cpp \
     win7/performancepage.cpp \
@@ -72,7 +73,14 @@ SOURCES += \
     win7/selectcolumnsdialog.cpp \
     win7/userspage.cpp \
     win7/win7views.cpp \
-    win7/win7widgets.cpp
+    win7/win7widgets.cpp \
+    win11/apphistorypage.cpp \
+    win11/perfpage.cpp \
+    win11/processespage.cpp \
+    win11/settingspage.cpp \
+    win11/shell.cpp \
+    win11/startuppage.cpp \
+    win11/win11widgets.cpp
 
 HEADERS += \
     aboutdialog.h \
@@ -131,6 +139,7 @@ HEADERS += \
     perf/memorybar.h \
     perf/memorydetailwidget.h \
     win7/applicationspage.h \
+    win7/apptheme.h \
     win7/kwinwindows.h \
     win7/networkingpage.h \
     win7/performancepage.h \
@@ -138,7 +147,14 @@ HEADERS += \
     win7/selectcolumnsdialog.h \
     win7/userspage.h \
     win7/win7views.h \
-    win7/win7widgets.h
+    win7/win7widgets.h \
+    win11/apphistorypage.h \
+    win11/perfpage.h \
+    win11/processespage.h \
+    win11/settingspage.h \
+    win11/shell.h \
+    win11/startuppage.h \
+    win11/win11widgets.h
 
 FORMS += \
     aboutdialog.ui \

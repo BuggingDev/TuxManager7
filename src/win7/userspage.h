@@ -49,7 +49,7 @@ namespace Win7
             QByteArray SaveHeaderState() const;
             void RestoreHeaderState(const QByteArray &state);
 
-        private:
+            //! A login session of systemd-logind
             struct Session
             {
                 QString Id;
@@ -63,7 +63,10 @@ namespace Win7
                 QString Tty;
                 QString Service;
             };
-            static QList<Session> loadSessions();
+            //! The users' sessions: no greeter, lock screen or manager sessions.
+            static QList<Session> LoadSessions();
+
+        private:
             QString selectedSessionId() const;
             bool selectedIsOwn() const;
             void updateButtons();

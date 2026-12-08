@@ -23,6 +23,7 @@
 #include "metrics.h"
 #include "runtaskdialog.h"
 #include "win7/applicationspage.h"
+#include "win7/apptheme.h"
 #include "win7/kwinwindows.h"
 #include "win7/networkingpage.h"
 #include "win7/performancepage.h"
@@ -30,6 +31,7 @@
 #include "win7/userspage.h"
 #include "win7/win7views.h"
 #include "win7/win7widgets.h"
+#include "win11/shell.h"
 
 #include <QActionGroup>
 #include <QApplication>
@@ -39,12 +41,14 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
+#include <QScreen>
 #include <QSettings>
 #include <QStatusBar>
 #include <QSystemTrayIcon>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -57,6 +61,15 @@ namespace
     constexpr int SPEED_HIGH_MS = 500;
     constexpr int SPEED_NORMAL_MS = 1000;
     constexpr int SPEED_LOW_MS = 4000;
+
+    // The layout in use, remembered in QSettings Win7/Layout
+    const char LAYOUT_KEY[] = "Layout";
+    const char LAYOUT_WIN7[] = "Windows7";
+    const char LAYOUT_WIN11[] = "Windows11";
+    // Each layout keeps its own window size; renamed when the Windows 11
+    // layout took Windows 11's own size
+    const char SIZE_WIN7[] = "Win7Size";
+    const char SIZE_WIN11[] = "Win11WindowSize";
 
     int countProcesses()
     {
@@ -103,10 +116,16 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     this->m_tabs->addTab(this->m_users, tr("Users"));
 
     // Windows 7: the tab control is 5 px from the window edges
-    auto *central = new QWidget(this);
-    auto *layout = new QVBoxLayout(central);
+    this->m_win7Central = new QWidget(this);
+    auto *layout = new QVBoxLayout(this->m_win7Central);
     layout->setContentsMargins(5, 6, 5, 5);
     layout->addWidget(this->m_tabs);
+    // The Windows 11 layout goes next to it; the hidden one takes no room
+    auto *central = new QWidget(this);
+    auto *layouts = new QVBoxLayout(central);
+    layouts->setContentsMargins(0, 0, 0, 0);
+    layouts->setSpacing(0);
+    layouts->addWidget(this->m_win7Central);
     this->setCentralWidget(central);
 
     this->setStatusBar(new Win7::StatusBar(this));
@@ -164,10 +183,15 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     }
     const int tab = qBound(0, CFG->ActiveTab, this->m_tabs->count() - 1);
     this->m_tabs->setCurrentIndex(tab);
-    this->updateTabActivity(tab);
     this->updateMenusForTab(tab);
     this->updateWindowsMenu();
     this->onMetrics();
+
+    QSettings s;
+    s.beginGroup(QStringLiteral("Win7"));
+    const bool win11 = s.value(QLatin1String(LAYOUT_KEY)).toString() == QLatin1String(LAYOUT_WIN11);
+    s.endGroup();
+    this->setLayoutMode(win11, true);
 }
 
 MainWindow::~MainWindow()
@@ -208,6 +232,7 @@ void MainWindow::createMenus()
     QMenu *view = bar->addMenu(tr("&View"));
     QAction *refresh = view->addAction(tr("&Refresh Now"), this, &MainWindow::refreshNow);
     refresh->setShortcut(QKeySequence(Qt::Key_F5));
+    this->addAction(refresh);   // F5 works in the Windows 11 layout too, which has no menu bar
     QMenu *speed = view->addMenu(tr("&Update Speed"));
     auto *speedGroup = new QActionGroup(this);
     this->m_speedHigh = speed->addAction(tr("&High"));
@@ -270,6 +295,36 @@ void MainWindow::createMenus()
                                            this->m_bytesTotal->isChecked());
         });
     }
+
+    // Light or dark. Windows 7 had no dark mode; the names are Windows 11
+    // Task Manager's App theme list [TM11]
+    QMenu *theme = view->addMenu(tr("App &Theme"));
+    auto *themeGroup = new QActionGroup(this);
+    this->m_themeLight = theme->addAction(tr("&Light"));
+    this->m_themeDark = theme->addAction(tr("&Dark"));
+    this->m_themeSystem = theme->addAction(tr("Use &System Setting"));
+    const QList<QAction *> themeActions = { this->m_themeLight, this->m_themeDark, this->m_themeSystem };
+    for (int i = 0; i < themeActions.size(); ++i)
+    {
+        QAction *a = themeActions.at(i);
+        a->setCheckable(true);
+        a->setChecked(int(Win7::AppTheme::Instance()->CurrentMode()) == i);
+        themeGroup->addAction(a);
+        connect(a, &QAction::triggered, this, [i]() { Win7::AppTheme::Instance()->SetMode(Win7::AppTheme::Mode(i)); });
+    }
+
+    // The other layout: Windows 11's pages in Windows 7's look
+    view->addSeparator();
+    this->m_switchLayout = view->addAction(tr("Windows 11 &Layout"));
+    this->m_switchLayout->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L));
+    this->addAction(this->m_switchLayout);
+    connect(this->m_switchLayout, &QAction::triggered, this, [this]() { this->setLayoutMode(!this->m_win11); });
+    auto *layoutButton = new QToolButton(bar);
+    layoutButton->setDefaultAction(this->m_switchLayout);
+    layoutButton->setAutoRaise(true);
+    layoutButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    layoutButton->setFocusPolicy(Qt::NoFocus);
+    bar->setCornerWidget(layoutButton, Qt::TopRightCorner);
 
     // Only on the Applications tab, as in Windows
     this->m_windowsMenu = bar->addMenu(tr("&Windows"));
@@ -437,6 +492,8 @@ void MainWindow::setUpdateSpeed(int ms, bool paused)
     this->m_applications->SetInterval(ms);
     this->m_networking->SetInterval(ms);
     this->m_users->SetInterval(ms);
+    if (this->m_shell)
+        this->m_shell->SetInterval(ms);
 }
 
 void MainWindow::refreshNow()
@@ -447,6 +504,11 @@ void MainWindow::refreshNow()
     Metrics::Get()->SetActive(false);
     Metrics::Get()->SetActive(true);
     CFG->RefreshPaused = paused;
+    if (this->m_win11 && this->m_shell)
+    {
+        this->m_shell->RefreshNow();
+        return;
+    }
     switch (this->m_tabs->currentIndex())
     {
         case TabApplications: this->m_applications->RefreshNow(); break;
@@ -460,10 +522,139 @@ void MainWindow::refreshNow()
 
 void MainWindow::goToProcess(pid_t pid)
 {
-    this->m_tabs->setCurrentIndex(TabProcesses);
-    this->m_processes->GoToProcess(pid);
+    if (this->m_win11 && this->m_shell)
+    {
+        this->m_shell->GoToProcess(pid);
+    } else
+    {
+        this->m_tabs->setCurrentIndex(TabProcesses);
+        this->m_processes->GoToProcess(pid);
+    }
     this->raise();
     this->activateWindow();
+}
+
+// ── Layouts ───────────────────────────────────────────────────────────────────
+
+QString MainWindow::layoutTitle() const
+{
+    // Windows 7 calls it "Windows Task Manager", Windows 11 "Task Manager"
+    return this->m_win11 ? tr("Task Manager") : tr("Windows Task Manager");
+}
+
+void MainWindow::setLayoutMode(bool win11, bool initial)
+{
+    if (!initial && win11 == this->m_win11)
+        return;
+    QSettings s;
+    s.beginGroup(QStringLiteral("Win7"));
+    // Each layout keeps its own window size
+    if (!initial)
+        s.setValue(QLatin1String(this->m_win11 ? SIZE_WIN11 : SIZE_WIN7), this->size());
+    if (win11 && this->m_compact)
+        this->setCompactMode(false);
+    this->m_win11 = win11;
+
+    if (win11 && !this->m_shell)
+    {
+        Win11::SettingsActions actions;
+        actions.SpeedHigh = this->m_speedHigh;
+        actions.SpeedNormal = this->m_speedNormal;
+        actions.SpeedLow = this->m_speedLow;
+        actions.SpeedPaused = this->m_speedPaused;
+        actions.AlwaysOnTop = this->m_alwaysOnTop;
+        actions.MinimizeOnUse = this->m_minimizeOnUse;
+        actions.HideWhenMinimized = this->m_hideWhenMinimized;
+        actions.SwitchLayout = this->m_switchLayout;
+        actions.ThemeLight = this->m_themeLight;
+        actions.ThemeDark = this->m_themeDark;
+        actions.ThemeSystem = this->m_themeSystem;
+        this->m_shell = new Win11::Shell(this->m_processRefreshService, actions, this->centralWidget());
+        this->centralWidget()->layout()->addWidget(this->m_shell);
+        connect(this->m_shell, &Win11::Shell::runNewTaskRequested, this, &MainWindow::runNewTask);
+        connect(this->m_shell, &Win11::Shell::switchLayoutRequested, this, [this]() { this->setLayoutMode(false); });
+        connect(this->m_shell, &Win11::Shell::servicesWindowRequested, this, &MainWindow::showServicesWindow);
+        connect(this->m_shell, &Win11::Shell::resourceMonitorRequested, this, &MainWindow::showResourceMonitor);
+        connect(this->m_shell, &Win11::Shell::pageChanged, this, [this]() { this->updateSamplingPolicy(); });
+        connect(this->m_shell, &Win11::Shell::switchedTo, this, [this]()
+        {
+            if (this->m_minimizeOnUse->isChecked())
+                this->showMinimized();
+        });
+        this->m_shell->SetInterval(CFG->RefreshRateMs);
+    }
+
+    // Windows 11 has neither menu bar nor status bar
+    this->menuBar()->setVisible(!win11);
+    this->statusBar()->setVisible(!win11);
+    this->m_win7Central->setVisible(!win11);
+    if (this->m_shell)
+        this->m_shell->setVisible(win11);
+    this->m_switchLayout->setText(win11 ? tr("Windows 7 &Layout") : tr("Windows 11 &Layout"));
+    // The focus would stay in the hidden layout
+    if (win11)
+        this->m_shell->FocusPage();
+    else
+        this->m_tabs->setFocus(Qt::OtherFocusReason);
+
+    // Only the pages of the layout in view refresh
+    this->updateTabActivity(win11 ? -1 : this->m_tabs->currentIndex());
+    if (this->m_shell)
+        this->m_shell->SetActive(win11);
+    this->updateSamplingPolicy();
+
+    const QString title = this->layoutTitle();
+    this->setWindowTitle(title);
+    this->m_applications->SetOwnWindowCaption(title);
+
+    if (!initial || CFG->WindowGeometry.isEmpty())
+    {
+        // The minimum size of the window follows the layout in view
+        for (QLayout *l : { this->centralWidget()->layout(), this->layout() })
+        {
+            l->invalidate();
+            l->activate();
+        }
+        QSize size = s.value(QLatin1String(win11 ? SIZE_WIN11 : SIZE_WIN7)).toSize();
+        if (!size.isValid())
+        {
+            if (win11)
+            {
+                // Windows 11 opens Task Manager with a 1530 x 870 client
+                // area [TM11]; a smaller screen gets most of its room
+                size = Win11::Shell::DefaultSize(this);
+                if (const QScreen *screen = this->screen())
+                    size = size.boundedTo(screen->availableGeometry().size() * 0.9);
+            } else
+            {
+                const QSize minimum = this->minimumSizeHint();
+                const int width = qMax(Win7::Scaled(this, 396), minimum.width());
+                size = QSize(width, qMax(qRound(width * 421.0 / 396.0), minimum.height()));
+            }
+        }
+        this->resize(size.expandedTo(this->minimumSizeHint()));
+    }
+    s.setValue(QLatin1String(LAYOUT_KEY), QLatin1String(win11 ? LAYOUT_WIN11 : LAYOUT_WIN7));
+    s.endGroup();
+    if (!initial)
+        QTimer::singleShot(300, this, &MainWindow::applyAlwaysOnTop);
+}
+
+void MainWindow::updateSamplingPolicy(bool monitorClosing)
+{
+    Metrics *metrics = Metrics::Get();
+    const bool monitor = !monitorClosing && this->m_resourceMonitorWindow && this->m_resourceMonitorWindow->isVisible();
+    const int page = this->m_win11 && this->m_shell ? this->m_shell->CurrentPage() : -1;
+    const bool performance = monitor || page == Win11::Shell::PagePerformance;
+    // The Processes and Users headers show the busiest disk
+    const bool disk = performance || page == Win11::Shell::PageProcesses || page == Win11::Shell::PageUsers;
+    metrics->SetSwapSamplingEnabled(performance);
+    metrics->SetDiskSamplingEnabled(disk);
+    metrics->SetNetworkSamplingEnabled(performance);
+    metrics->SetGpuSamplingEnabled(performance);
+    // A Performance view that stops pauses the metrics; the status bar,
+    // the tray meter and the totals above the process list need them
+    metrics->SetActive(true);
 }
 
 void MainWindow::runNewTask()
@@ -538,7 +729,7 @@ void MainWindow::setCompactMode(bool compact)
     this->menuBar()->setVisible(!compact);
     this->m_tabs->tabBar()->setVisible(!compact);
     this->statusBar()->setVisible(!compact);
-    if (QLayout *layout = this->centralWidget()->layout())
+    if (QLayout *layout = this->m_win7Central->layout())
         layout->setContentsMargins(compact ? QMargins(0, 0, 0, 0) : QMargins(6, 6, 6, 4));
 }
 
@@ -553,12 +744,7 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
     if (watched == this->m_resourceMonitorWindow && event->type() == QEvent::Close)
     {
         this->m_resourceMonitor->SetActive(false);
-        Metrics *metrics = Metrics::Get();
-        metrics->SetSwapSamplingEnabled(false);
-        metrics->SetDiskSamplingEnabled(false);
-        metrics->SetNetworkSamplingEnabled(false);
-        metrics->SetGpuSamplingEnabled(false);
-        metrics->SetActive(true);   // the Resource Monitor stops sampling when it closes
+        this->updateSamplingPolicy(true);   // the Resource Monitor stops sampling when it closes
     }
     if (watched == this->m_servicesWindow && event->type() == QEvent::Close)
     {
@@ -678,7 +864,11 @@ void MainWindow::saveSettings() const
     s.setValue(QStringLiteral("ApplicationsView"), int(this->m_applications->GetViewMode()));
     s.setValue(QStringLiteral("NetworkingHeader"), this->m_networking->SaveHeaderState());
     s.setValue(QStringLiteral("UsersHeader"), this->m_users->SaveHeaderState());
+    s.setValue(QLatin1String(this->m_win11 ? SIZE_WIN11 : SIZE_WIN7), this->size());
+    s.setValue(QLatin1String(LAYOUT_KEY), QLatin1String(this->m_win11 ? LAYOUT_WIN11 : LAYOUT_WIN7));
     s.endGroup();
+    if (this->m_shell)
+        this->m_shell->SaveSettings();
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)

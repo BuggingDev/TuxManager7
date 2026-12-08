@@ -20,6 +20,8 @@
 #ifndef WIN7_WIN7WIDGETS_H
 #define WIN7_WIN7WIDGETS_H
 
+#include "apptheme.h"
+
 #include <QColor>
 #include <QIcon>
 #include <QStringList>
@@ -47,10 +49,10 @@ namespace Win7
         inline QColor MeterUnlit()      { return QColor(0, 128, 0); }
         inline QColor MeterText()       { return QColor(0, 255, 0); }
         // EDGE_SUNKEN: outer/inner top-left shadow, inner/outer bottom-right light
-        inline QColor EdgeShadow()      { return QColor(160, 160, 160); }
-        inline QColor EdgeDarkShadow()  { return QColor(105, 105, 105); }
-        inline QColor EdgeLight()       { return QColor(227, 227, 227); }
-        inline QColor EdgeHighlight()   { return QColor(255, 255, 255); }
+        inline QColor EdgeShadow()      { return AppTheme::Adapt(QColor(160, 160, 160)); }
+        inline QColor EdgeDarkShadow()  { return AppTheme::Adapt(QColor(105, 105, 105)); }
+        inline QColor EdgeLight()       { return AppTheme::Adapt(QColor(227, 227, 227)); }
+        inline QColor EdgeHighlight()   { return AppTheme::Adapt(QColor(255, 255, 255)); }
     }
 
     //! Draws the two pixel sunken edge of the Windows 7 graph boxes and

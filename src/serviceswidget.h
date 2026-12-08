@@ -32,6 +32,8 @@
 
 #include <functional>
 
+class QMenu;
+
 QT_BEGIN_NAMESPACE
 namespace Ui
 {
@@ -67,6 +69,19 @@ class ServicesWidget : public QWidget
         //! View > Refresh Now (also while paused).
         void RefreshNow();
         void SetInterval(int ms);
+        //! The Services page of the Windows 11 layout: no "Services..."
+        //! button (the command bar has it) and nothing saved, so the
+        //! Services tab keeps its columns.
+        void SetCommandBarMode();
+        //! The search box of the Windows 11 layout.
+        void SetFilterText(const QString &text);
+        //! The selected service unit, or an empty string.
+        QString SelectedUnit() const;
+        //! Start, Stop or Restart for the selected service.
+        void ManageSelected(OS::ServiceHelper::UnitAction action);
+        //! The context menu for the selected service (the "More" button of
+        //! the Windows 11 Services page).
+        void FillMenu(QMenu *menu);
 
     private slots:
         void onTimerTick();
@@ -78,8 +93,11 @@ class ServicesWidget : public QWidget
         void requestRefresh(quint64 token);
         void servicesWindowRequested();
         void goToProcessRequested(pid_t pid);
+        void selectionChanged();
 
     private:
+        void fillMenu(QMenu *menu, const QModelIndex &targetIndex);
+
         Ui::ServicesWidget *ui;
         OS::ServiceModel      *m_model { nullptr };
         OS::ServiceFilterProxy *m_proxy { nullptr };
@@ -94,6 +112,7 @@ class ServicesWidget : public QWidget
         bool                m_headerPersistenceEnabled { false };
         quint64             m_refreshToken { 0 };
         QString             m_pendingSelection;
+        QWidget            *m_buttonRow { nullptr };   ///< "Services..." (the Windows 7 tab)
 
         bool selectPending();
         void startRefresh();

@@ -141,6 +141,75 @@ screenshots in the README are of TuxManager7 itself.
   12 px; Selawik shares these metrics [SW]). TuxManager7 scales every value
   above by the height of the system font divided by 16.
 
+## The Windows 11 layout
+
+TuxManager7 can also take the layout of the Windows 11 Task Manager (version
+22H2 and later) and keep the Windows 7 theme: View > Windows 11 Layout, the
+button at the top right, or Ctrl+Shift+L. The button on the other side goes
+back, and the choice is kept. Positions and sizes come from [TM11], measured
+to the pixel on a 1530×870 px window.
+
+- Pages: Processes, Performance, App history, Startup apps, Users, Details,
+  Services, with Settings at the bottom of the navigation pane
+  [B22557][TM11]. The pane folds to its icons when the window is narrower
+  than 1008 px, as a WinUI navigation view does [NVW].
+- The search box above the pages filters the list of the page shown
+  [TM11][WAS].
+- Command bars [TM11]. Every page but Settings starts with Run new task
+  [B22557]:
+  - Processes: Run new task | End task, Efficiency mode, More.
+  - Performance and App history: Run new task | More.
+  - Startup apps: Run new task | Enable, Disable, Properties, More.
+  - Users: Run new task | Disconnect, Manage user accounts | More.
+  - Details: Run new task | End task, More.
+  - Services: Run new task | Start, Stop, Restart | Open services, More.
+- Processes: columns Name, Status, CPU, Memory, Disk, with the totals of the
+  machine above the names [W8][TM11]. Cells are shaded by use and a critical
+  total turns red [W8]. Efficiency mode sets the process to low priority
+  [EFF] and shows a leaf in Status; a stopped process shows a pause sign
+  [B22557].
+- Performance: CPU, Memory, the disks, the network adapters and the GPUs, in
+  that order, each with its graph in the list on the left [TM11]. The graphs
+  hold 60 seconds and the grid moves with them. Line and fill colours in the
+  dark theme are measured: CPU #39B8E3, Memory #5C9EFA, Disk #84C718,
+  network #F5628E, GPU #DE68F2 [TM11]. Ctrl+C or More > Copy copies the part
+  shown as text.
+- App history: the caption, the "Delete usage history" link, the 27 px list
+  header and "No data" under an empty list are placed as in [TM11].
+- Startup apps: "Last BIOS time" at the top right [TM11]. Here it is the time
+  the firmware took before the boot loader, as systemd measures it
+  (`systemd-analyze` "firmware") [SDA]. Without UEFI timings it is not shown.
+  "Not measured" is what Windows shows for an app whose startup has not been
+  timed [TWC].
+- Users: one row per signed-in user, with the user's picture and the user's
+  apps and processes under it [TM11]. The picture is the AccountsService icon
+  or `~/.face`.
+- Details: columns Name, PID, Status, User name, CPU, Memory (active private
+  working set), Description, in 25 px rows with a 25 px header [TM11]. The
+  plain lists of Details and Services draw a two-pixel line at the right of
+  each column: #3B3B3B and #17202A in the dark theme [TM11].
+- Services: columns Name 180, PID 48, Description 500, Status 100, Group
+  100 px [TM11].
+- Lists stop their column lines at the last row [TM11].
+
+## Dark theme
+
+- View > App Theme and the App theme card of Settings: Light, Dark, Use
+  System Setting, the names of Windows 11 Task Manager's App theme list
+  [TM11]. Use System Setting follows the desktop's colour scheme.
+- Windows 7 had no dark theme. What the Windows 11 layout paints itself
+  takes the colours of Windows 11 Task Manager's dark theme [TM11].
+- The Windows 7 theme is made dark on the user's machine. Under Kvantum,
+  TuxManager7 writes a dark copy of the desktop's Kvantum theme to
+  `~/.config/Kvantum/<theme>Dark` the first time and loads it with Kvantum's
+  "kvantum-dark" style. Every colour of the theme, the pictures inside its
+  SVG included, is changed in OKLab [OKL]:
+  - greys turn over: a lightness L becomes 0.24 + 0.70 × (1 − L);
+  - strong colours keep their lightness;
+  - pale tints turn dark like greys and keep their hue.
+- No part of the theme is in this repository. Other styles get Fusion with a
+  dark palette.
+
 ## Choices without a source
 
 - Update Speed Normal: every 2 seconds per [GI], [RA] and a Windows 7 user in
@@ -162,6 +231,50 @@ screenshots in the README are of TuxManager7 itself.
 - The separators of the process menu split it into the groups listed above.
 - Applications and Networking are sorted by name, as on the reference
   screenshots; clicking a header reverses the order.
+
+Windows 11 layout:
+
+- The typeface is Noto Sans, which reads well on Linux at these sizes and
+  comes with KDE Plasma; Windows 11 uses Segoe UI Variable. Its semibold is
+  Noto Sans Medium, which is as dark at 12 px.
+- What the More menus hold: [TM11] shows only the buttons. Processes and
+  Users: Group by type, Expand all, Collapse all. Performance: Copy and Open
+  Resource Monitor. App history: Delete usage history. Startup apps: Open
+  file location. Details and Services: their context menu.
+- Copy writes the title, the model, the facts and the figures, one per line,
+  the values after a tab.
+- Processes: there is no Network column, because Linux does not count network
+  use per process without root. Other users' processes are grouped as
+  "System processes", where Windows has "Windows processes".
+- Heat map: the shades between Windows' pale yellow and orange [W8], the
+  bright blue and the red of the dark theme, and red from 90 %. Disk cells
+  are full at 100 MB/s. In App history the shades are relative to the app
+  that used the most.
+- Group headings look like those of Windows 7 Explorer [EXD], with the title
+  over the icons of the rows; #99CCFF is their dark title colour.
+- Light colours of the Windows 11 layout's own lines: the column lines of the
+  plain lists (#E3E8EE and #F3F8FE) and their header dividers (#D5D5D5).
+- Performance in the light theme uses the graph colours of Windows 10's Task
+  Manager.
+- Performance on Linux:
+  - Memory: In use is total less available; Compressed is zram or zswap;
+    Committed is Committed_AS of RAM plus swap; Cached is Cached + Buffers +
+    SReclaimable − Shmem; Paged pool is SReclaimable; Non-paged pool is
+    SUnreclaim + KernelStack + PageTables. In the composition bar, Modified
+    is Dirty + Writeback and Standby is available less free.
+  - CPU: Handles are the open files of `/proc/sys/fs/file-nr`.
+    Virtualization is Enabled with `/dev/kvm`, Disabled with only the vmx or
+    svm flag, and Not capable without them. Inside a virtual machine the
+    line is "Virtual machine: Yes", as in Windows.
+- App history: Linux keeps no history of apps that have ended, so the page
+  shows the current user's running apps since they started, with CPU time,
+  Disk read and Disk written. "Delete usage history" starts counting again;
+  the new start is kept until Task Manager closes.
+- Users: Disconnect locks the user's sessions (`loginctl lock-session`).
+  Manage user accounts opens the Users page of KDE System Settings or of
+  GNOME Settings.
+- Details: Status is Running, or Suspended for a stopped process. The widths
+  of Status (100), Memory (170) and Description (500) are not in [TM11].
 
 ## Sources
 
@@ -249,3 +362,30 @@ KDE sources used for the window commands (KWin 6.8 scripting):
 
 - https://invent.kde.org/plasma/kwin/-/raw/Plasma/6.8/src/window.h
 - https://invent.kde.org/plasma/kwin/-/raw/Plasma/6.8/src/scripting/workspace_wrapper.h
+
+Windows 11 layout and dark theme:
+
+- TM11 Windows 11 Task Manager, every page in the dark theme, measured on
+  1530×870 px screenshots of the maintainer's own copy. They show the
+  maintainer's processes, so they are not published.
+- B22557 https://blogs.windows.com/windows-insider/2022/02/16/announcing-windows-11-insider-preview-build-22557/
+- W8 https://blogs.windows.com/windowsexperience/2013/06/06/windows-8-task-manager-in-depth/
+- EFF https://devblogs.microsoft.com/performance-diagnostics/reduce-process-interference-with-task-manager-efficiency-mode/
+- TWC https://www.thewindowsclub.com/startup-impact-not-measured-in-task-manager
+- WAS https://winaero.com/how-to-enable-search-box-in-task-manager-on-windows-11/
+- NVW https://learn.microsoft.com/en-us/windows/apps/design/controls/navigationview
+- UXF https://learn.microsoft.com/en-us/windows/win32/uxguide/vis-fonts
+- W7C Windows 7's default system colours, `HKEY_CURRENT_USER\Control Panel\Colors`:
+  ButtonFace 240 240 240, Window 255 255 255, Hilight 51 153 255, GrayText
+  109 109 109, HotTrackingColor 0 102 204. Seen in search snippets of
+  https://www.edugeek.net/forums/topic/145684-high-contrast-stuck-in-username-and-password-boxes/
+  (a Windows 7 forum) and https://superuser.com/questions/580982; both sites
+  refuse automated reads.
+- HB https://images.hanselman.com/blog/WindowsLiveWriter/GettingtoknowWindows7asaRemoteWorkerBitL_12D1D/3_4.png (Windows 7 Explorer, measured)
+- EXD https://i.stack.imgur.com/Fxmus.png (Windows 7 Computer window with
+  group headings, measured; also the [FX] source of the linux-explorer fork)
+- SDA https://github.com/systemd/systemd/blob/main/src/analyze/analyze-time-data.c
+  (the firmware time is FirmwareTimestampMonotonic less
+  LoaderTimestampMonotonic) and
+  https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.systemd1.html
+- OKL https://bottosson.github.io/posts/oklab/ (Björn Ottosson, OKLab)

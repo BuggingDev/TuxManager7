@@ -21,6 +21,7 @@
 #include "i18n.h"
 #include "logger.h"
 #include "globals.h"
+#include "win7/apptheme.h"
 #include "win7/kwinwindows.h"
 
 #include <QApplication>
@@ -114,6 +115,9 @@ int main(int argc, char *argv[])
     // Install translations for the system language before any widget is
     // created, so all tr() calls already resolve to the right text.
     I18n::InstallTranslators();
+
+    // Light or dark, as chosen in Settings or the View menu
+    Win7::AppTheme::Instance()->Start();
 
     // Windows 7 runs one Task Manager: starting it again shows the open one
     QDBusConnection bus = QDBusConnection::sessionBus();

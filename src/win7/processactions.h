@@ -42,6 +42,9 @@ namespace Win7
             static bool EndProcess(QWidget *parent, pid_t pid, const QString &name);
             //! The same for the process and all of its descendants.
             static bool EndProcessTree(QWidget *parent, pid_t pid, const QString &name);
+            //! End task of the Windows 11 layout: the same signals for every
+            //! process, without asking first, as Windows 11 ends an app.
+            static bool EndTask(QWidget *parent, const QList<pid_t> &pids);
             //! Set Priority: renices every thread of the process.
             static void SetPriority(QWidget *parent, pid_t pid, OS::Process::Win7Priority priority);
             //! Set Affinity...: the Processor Affinity dialog.
@@ -50,6 +53,10 @@ namespace Win7
             static void OpenFileLocation(pid_t pid);
             //! Properties: the file manager's properties dialog for the executable.
             static void Properties(pid_t pid);
+            //! Shows a file selected in the file manager (or opens its folder).
+            static void ShowFile(const QString &path);
+            //! The file manager's properties dialog for a file.
+            static void ShowFileProperties(const QString &path);
             //! The systemd service (without .service) whose cgroup holds the process.
             static QString ServiceOf(pid_t pid);
 

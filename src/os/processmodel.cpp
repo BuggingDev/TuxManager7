@@ -120,7 +120,10 @@ QVariant ProcessModel::data(const QModelIndex &index, int role) const
             case ColPid:      return proc.PID;
             case ColName:     return proc.Name;
             case ColUser:     return proc.User;
-            case ColState:    return Process::GetStateString(proc.State);
+            case ColState:
+                if (this->m_win11Names && proc.State != 'Z')
+                    return (proc.State == 'T' || proc.State == 't') ? tr("Suspended") : tr("Running");
+                return Process::GetStateString(proc.State);
             case ColCpu:      return Process::Win7Cpu(proc.CPUPercent);
             case ColMemRss:   return Process::Win7Kb(proc.VMRssKb);
             case ColMemVirt:  return Process::Win7Kb(proc.vmSizeKb);
@@ -217,7 +220,29 @@ QVariant ProcessModel::headerData(int section, Qt::Orientation orientation, int 
         return {};
     if (section < 0 || section >= ColCount)
         return {};
+    if (this->m_win11Names)
+    {
+        // The names of Windows 11's Details page [TM11]
+        switch (static_cast<Column>(section))
+        {
+            case ColName:       return tr("Name");
+            case ColUser:       return tr("User name");
+            case ColState:      return tr("Status");
+            case ColMemPrivate: return tr("Memory (active private working set)");
+            default:            break;
+        }
+    }
     return columnHeader(static_cast<Column>(section));
+}
+
+void ProcessModel::SetWin11Names(bool on)
+{
+    if (this->m_win11Names == on)
+        return;
+    this->m_win11Names = on;
+    emit this->headerDataChanged(Qt::Horizontal, 0, ColCount - 1);
+    if (!this->m_processes.isEmpty())
+        emit this->dataChanged(this->index(0, ColState), this->index(this->m_processes.size() - 1, ColState));
 }
 
 Qt::ItemFlags ProcessModel::flags(const QModelIndex &index) const

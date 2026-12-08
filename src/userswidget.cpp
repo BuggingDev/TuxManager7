@@ -18,6 +18,7 @@
 
 #include "userswidget.h"
 #include "ui_userswidget.h"
+#include "win7/win7views.h"
 
 #include "configuration.h"
 #include "misc.h"
@@ -83,8 +84,12 @@ UsersWidget::UsersWidget(OS::ProcessRefreshService *processRefreshService, QWidg
 
     this->ui->treeWidget->setColumnCount(3);
     this->ui->treeWidget->setHeaderLabels({ tr("User / Process"), tr("CPU"), tr("Memory") });
+    // The Users page of the Windows 11 layout: Windows 7's list header and
+    // rows, as in Windows 7 Explorer
+    Win7::HeaderView::Install(this->ui->treeWidget);
+    this->ui->treeWidget->setFrameShape(QFrame::NoFrame);
     this->ui->treeWidget->setRootIsDecorated(true);
-    this->ui->treeWidget->setAlternatingRowColors(true);
+    this->ui->treeWidget->setAlternatingRowColors(false);
     this->ui->treeWidget->setAnimated(false);
     this->ui->treeWidget->setContextMenuPolicy(Qt::CustomContextMenu);
 

@@ -42,8 +42,16 @@ namespace Win7
     class UsersPage;
 }
 
+namespace Win11
+{
+    class Shell;
+}
+
 //! "Windows Task Manager": the six Windows 7 tabs, the menus that change
 //! with the tab, the three pane status bar and the notification area meter.
+//! The Windows 11 layout (Win11::Shell) replaces tabs, menus and status bar
+//! with a navigation pane; View > Windows 11 Layout, the button at the right
+//! of the menu bar and Ctrl+Shift+L switch between the two.
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -85,8 +93,16 @@ class MainWindow : public QMainWindow
         void restoreFromTray();
         void runNewTask();
         void selectColumns();
+        //! Shows the Windows 11 layout (or the Windows 7 one) and remembers it.
+        void setLayoutMode(bool win11, bool initial = false);
+        //! Disk, network, swap and GPU are sampled only while something shows
+        //! them: the Resource Monitor, the Performance page, the Disk column.
+        void updateSamplingPolicy(bool monitorClosing = false);
+        QString layoutTitle() const;
 
         QTabWidget                *m_tabs;
+        QWidget                   *m_win7Central;   ///< tabs, as in Windows 7
+        Win11::Shell              *m_shell { nullptr };   ///< made the first time it is shown
         OS::ProcessRefreshService *m_processRefreshService;
         Win7::ApplicationsPage    *m_applications;
         ProcessesWidget           *m_processes;
@@ -130,9 +146,14 @@ class MainWindow : public QMainWindow
         QAction *m_speedLow { nullptr };
         QAction *m_speedPaused { nullptr };
         QList<QAction *> m_windowsActions;   ///< Tile H, Tile V, Minimize, Maximize, Cascade, Bring To Front
+        QAction *m_themeLight { nullptr };     ///< View > App Theme
+        QAction *m_themeDark { nullptr };
+        QAction *m_themeSystem { nullptr };
+        QAction *m_switchLayout { nullptr };   ///< Windows 11 Layout / Windows 7 Layout (Ctrl+Shift+L)
 
         bool m_compact { false };
         bool m_firstShow { true };
+        bool m_win11 { false };
 };
 
 #endif // MAINWINDOW_H

@@ -133,6 +133,11 @@ void Configuration::Load()
     if (!this->DataWindowAvailableIntervals.contains(this->PerfGraphWindowSec))
         this->PerfGraphWindowSec = this->DataWindowAvailableIntervals[0];
 
+    this->ReloadColorScheme();
+}
+
+void Configuration::ReloadColorScheme()
+{
     // Color scheme
     // we always start with either dark or light default even if there is customization layered over it,
     // this is for future version compatibility, so that if any color is added, we always load default

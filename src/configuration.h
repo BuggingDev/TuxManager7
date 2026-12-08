@@ -38,6 +38,10 @@ class Configuration : public QObject
 
         /// Read all settings from the backing store into public members.
         void Load();
+        //! Installs the default light or dark graph colours, as the palette
+        //! is now, and the user's own over them (Windows 7 edition: the theme
+        //! can change while Task Manager runs).
+        void ReloadColorScheme();
 
         /// Write all public members back to the backing store.
         void Save();

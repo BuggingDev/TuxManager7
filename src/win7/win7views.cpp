@@ -18,6 +18,7 @@
  */
 
 #include "win7views.h"
+#include "apptheme.h"
 #include "win7widgets.h"
 
 #include <QAbstractItemView>
@@ -81,15 +82,15 @@ namespace
         // 24 px high on Windows 7: a white line, 9 px of light blue, a
         // gradient down to the blue border line
         const int split = r.top() + qRound(r.height() * 10.0 / 24.0);
-        p->fillRect(r, QColor(SORTED_TOP));
+        p->fillRect(r, AppTheme::Adapt(QColor(SORTED_TOP)));
         QLinearGradient gradient(0, split, 0, r.bottom());
-        gradient.setColorAt(0.0, QColor(SORTED_BOTTOM_START));
-        gradient.setColorAt(1.0, QColor(SORTED_BOTTOM_END));
+        gradient.setColorAt(0.0, AppTheme::Adapt(QColor(SORTED_BOTTOM_START)));
+        gradient.setColorAt(1.0, AppTheme::Adapt(QColor(SORTED_BOTTOM_END)));
         p->fillRect(QRect(r.left(), split, r.width(), r.bottom() - split), gradient);
-        p->fillRect(QRect(r.left(), r.top(), r.width(), 1), QColor(Qt::white));
-        p->fillRect(QRect(r.left(), r.top(), 1, r.height()), QColor(SORTED_BORDER));
-        p->fillRect(QRect(r.right(), r.top(), 1, r.height()), QColor(SORTED_BORDER));
-        p->fillRect(QRect(r.left(), r.bottom(), r.width(), 1), QColor(SORTED_BORDER));
+        p->fillRect(QRect(r.left(), r.top(), r.width(), 1), AppTheme::Adapt(QColor(Qt::white)));
+        p->fillRect(QRect(r.left(), r.top(), 1, r.height()), AppTheme::Adapt(QColor(SORTED_BORDER)));
+        p->fillRect(QRect(r.right(), r.top(), 1, r.height()), AppTheme::Adapt(QColor(SORTED_BORDER)));
+        p->fillRect(QRect(r.left(), r.bottom(), r.width(), 1), AppTheme::Adapt(QColor(SORTED_BORDER)));
     }
 
     void paintSortArrow(QPainter *p, const QRect &r, bool ascending)
@@ -142,7 +143,7 @@ namespace
                     return false;
                 QWidget *viewport = this->m_view->viewport();
                 QPainter p(viewport);
-                p.setPen(QColor(COLUMN_LINE));
+                p.setPen(AppTheme::Adapt(QColor(COLUMN_LINE)));
                 const int bottom = viewport->height() - 1;
                 for (int visual = 0; visual < this->m_header->count(); ++visual)
                 {
@@ -305,7 +306,7 @@ namespace
             void paintEvent(QPaintEvent *) override
             {
                 QPainter p(this);
-                p.fillRect(this->rect(), QColor(STATUS_SEPARATOR));
+                p.fillRect(this->rect(), AppTheme::Adapt(QColor(STATUS_SEPARATOR)));
             }
     };
 }
@@ -397,14 +398,21 @@ void HeaderView::paintSection(QPainter *painter, const QRect &rect, int logicalI
     if (sorted && !(opt.state & (QStyle::State_MouseOver | QStyle::State_Sunken)))
         paintSortedBackground(painter, rect);
 
-    // Windows 7 starts the label 6 px into the column and cuts it with "..."
-    const QRect textRect = rect.adjusted(Scaled(this, 6), 0, -Scaled(this, 4), 0);
-    const QString shown = opt.fontMetrics.elidedText(text, Qt::ElideRight, textRect.width());
-    style->drawItemText(painter, textRect, Qt::AlignLeft | Qt::AlignVCenter, opt.palette, this->isEnabled(), shown,
-                        QPalette::ButtonText);
+    this->paintLabel(painter, rect, logicalIndex, opt, text);
     if (sorted)
         paintSortArrow(painter, rect, this->sortIndicatorOrder() == Qt::AscendingOrder);
     painter->restore();
+}
+
+void HeaderView::paintLabel(QPainter *painter, const QRect &rect, int logicalIndex,
+                            const QStyleOptionHeader &option, const QString &text) const
+{
+    // Windows 7 starts the label 6 px into the column and cuts it with "..."
+    const int pad = this->visualIndex(logicalIndex) == 0 ? this->m_firstLabelPad : 6;
+    const QRect textRect = rect.adjusted(Scaled(this, pad), 0, -Scaled(this, 4), 0);
+    const QString shown = option.fontMetrics.elidedText(text, Qt::ElideRight, textRect.width());
+    this->style()->drawItemText(painter, textRect, Qt::AlignLeft | Qt::AlignVCenter, option.palette, this->isEnabled(),
+                                shown, QPalette::ButtonText);
 }
 
 // ── List helpers ──────────────────────────────────────────────────────────────
@@ -420,6 +428,18 @@ QObject *Win7::FitColumnsWhenShown(QAbstractItemView *view, QHeaderView *header,
     if (!view || !header || columns.isEmpty())
         return nullptr;
     return new ColumnFitter(view, header, columns);
+}
+
+void Win7::StopFittingColumns(QAbstractItemView *view)
+{
+    if (!view)
+        return;
+    const QObjectList children = view->children();
+    for (QObject *child : children)
+    {
+        if (dynamic_cast<ColumnFitter *>(child))
+            delete child;
+    }
 }
 
 void Win7::OpenKeyboardMenusAtSelection(QAbstractItemView *view)
@@ -493,9 +513,9 @@ void StatusBar::paintEvent(QPaintEvent *event)
 {
     {
         QPainter p(this);
-        p.fillRect(this->rect(), QColor(STATUS_BACKGROUND));
-        p.fillRect(QRect(0, 0, this->width(), 1), QColor(STATUS_LINE));
-        p.fillRect(QRect(0, 1, this->width(), 1), QColor(Qt::white));
+        p.fillRect(this->rect(), AppTheme::Adapt(QColor(STATUS_BACKGROUND)));
+        p.fillRect(QRect(0, 0, this->width(), 1), AppTheme::Adapt(QColor(STATUS_LINE)));
+        p.fillRect(QRect(0, 1, this->width(), 1), AppTheme::Adapt(QColor(Qt::white)));
     }
     QStatusBar::paintEvent(event);
 }

@@ -36,6 +36,7 @@
 #include <functional>
 
 class QCheckBox;
+class QMenu;
 class QPushButton;
 
 QT_BEGIN_NAMESPACE
@@ -67,10 +68,24 @@ class ProcessesWidget : public QWidget
         //! View > Select Columns... ("Select Process Page Columns").
         void SelectColumns();
         void SetInterval(int ms);
+        //! The Details page of the Windows 11 layout: every user's processes,
+        //! PID and Status shown, no button row (the command bar has the
+        //! commands) and nothing saved, so the Processes tab keeps its columns.
+        void SetDetailsPageMode();
+        //! The search box of the Windows 11 layout: name, user, PID or text.
+        void SetFilterText(const QString &text);
+        //! The process selected in the list, or 0.
+        pid_t SelectedPid() const;
+        //! End Process, with Windows 7's question.
+        void EndSelectedProcess();
+        //! The process context menu for the selection, disabled without one
+        //! (the "More" button of the Windows 11 Details page).
+        void FillProcessMenu(QMenu *menu);
 
     signals:
         //! Context menu "Go to Service(s)": the systemd service of a process.
         void goToServiceRequested(const QString &service);
+        void selectionChanged();
 
     private slots:
         void onTimerTick();
@@ -106,6 +121,7 @@ class ProcessesWidget : public QWidget
         QCheckBox                *m_allUsersCheck { nullptr };
         QPushButton              *m_endProcessButton { nullptr };
         bool                      m_allUsersCheckMode { false };
+        bool                      m_persistSettings { true };   ///< false on the Details page
         pid_t                     m_pendingSelectPid { 0 };
 
         void setupTable();

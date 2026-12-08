@@ -151,6 +151,14 @@ namespace
     }
 }
 
+bool ProcessActions::EndTask(QWidget *parent, const QList<pid_t> &pids)
+{
+    if (terminate(pids))
+        return true;
+    accessDenied(parent, tr("Unable to Terminate Process"));
+    return false;
+}
+
 void ProcessActions::accessDenied(QWidget *parent, const QString &title)
 {
     QMessageBox::warning(parent, title, tr("The operation could not be completed.") + QStringLiteral("\n\n") + tr("Access is denied."));
@@ -279,7 +287,11 @@ void ProcessActions::SetAffinity(QWidget *parent, pid_t pid, const QString &name
 
 void ProcessActions::OpenFileLocation(pid_t pid)
 {
-    const QString exe = QFileInfo(QStringLiteral("/proc/%1/exe").arg(pid)).symLinkTarget();
+    ShowFile(QFileInfo(QStringLiteral("/proc/%1/exe").arg(pid)).symLinkTarget());
+}
+
+void ProcessActions::ShowFile(const QString &exe)
+{
     if (exe.isEmpty())
         return;
     // Ask the file manager to select the file; fall back to opening the folder
@@ -299,7 +311,11 @@ void ProcessActions::OpenFileLocation(pid_t pid)
 
 void ProcessActions::Properties(pid_t pid)
 {
-    const QString exe = QFileInfo(QStringLiteral("/proc/%1/exe").arg(pid)).symLinkTarget();
+    ShowFileProperties(QFileInfo(QStringLiteral("/proc/%1/exe").arg(pid)).symLinkTarget());
+}
+
+void ProcessActions::ShowFileProperties(const QString &exe)
+{
     if (exe.isEmpty())
         return;
     QDBusConnection bus = QDBusConnection::sessionBus();

@@ -79,6 +79,9 @@ namespace OS
             /// Registry used to provide icons for the name column; nullptr disables icons.
             void SetAppRegistry(AppRegistry *registry) { this->m_appRegistry = registry; }
             void SetShowIcons(bool show) { this->m_showIcons = show; }
+            /// The Details page of Windows 11: its column names, and Status as
+            /// Windows writes it (Running or Suspended).
+            void SetWin11Names(bool on);
             void SetShowKernelTasks(bool show) { this->m_showKernelTasks = show; }
             void SetShowOtherUsersProcs(bool show) { this->m_showOtherUsersProcs = show; }
             void SetIOMetricsEnabled(bool enabled);
@@ -91,6 +94,7 @@ namespace OS
             QList<Process>          m_processes;
             AppRegistry            *m_appRegistry { nullptr };
             bool                    m_showIcons { true };
+            bool                    m_win11Names { false };
             QHash<pid_t, quint64>   m_prevTicks;               ///< cpuTicks from previous sample
             QHash<pid_t, quint64>   m_prevIoReadBytes;
             QHash<pid_t, quint64>   m_prevIoWriteBytes;

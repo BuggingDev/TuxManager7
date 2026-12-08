@@ -70,7 +70,10 @@ namespace OS
             enum class Consumer
             {
                 Processes = 0,
-                Users = 1
+                Users = 1,
+                Win11Processes = 2,   ///< Processes page of the Windows 11 layout
+                Win11AppHistory = 3,  ///< App history page of the Windows 11 layout
+                Win11Users = 4        ///< Users page of the Windows 11 layout
             };
 
             explicit ProcessRefreshService(QObject *parent = nullptr);

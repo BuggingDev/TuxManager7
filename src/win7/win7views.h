@@ -27,6 +27,7 @@
 
 class QAbstractItemView;
 class QLayout;
+class QStyleOptionHeader;
 class QTableView;
 class QTreeView;
 
@@ -62,12 +63,19 @@ namespace Win7
             //! Call it before the header is set up or connected.
             static HeaderView *Install(QTreeView *view);
             static HeaderView *Install(QTableView *view);
+            //! Where the first column's label starts, at 96 dpi (6 by default).
+            void SetFirstLabelPad(int pixels) { this->m_firstLabelPad = pixels; }
 
         protected:
             void paintSection(QPainter *painter, const QRect &rect, int logicalIndex) const override;
+            //! Draws the label of a section over its background: by default
+            //! Windows 7's, 6 px into the column, left-aligned and elided.
+            virtual void paintLabel(QPainter *painter, const QRect &rect, int logicalIndex,
+                                    const QStyleOptionHeader &option, const QString &text) const;
+            void copySettings(const QHeaderView *old);
 
         private:
-            void copySettings(const QHeaderView *old);
+            int m_firstLabelPad { 6 };
     };
 
     //! Draws the faint line Windows 7 lists have at the right edge of every
@@ -84,6 +92,8 @@ namespace Win7
     //! Windows 7 does. Columns in Stretch mode are left alone. Returns the
     //! helper doing it: delete it to cancel, e.g. after restoring saved widths.
     QObject *FitColumnsWhenShown(QAbstractItemView *view, QHeaderView *header, const QVector<ColumnWidth> &columns);
+    //! Cancels every FitColumnsWhenShown of the view: its widths are final.
+    void StopFittingColumns(QAbstractItemView *view);
 
     // The Menu key and Shift+F10 open the view's custom context menu at the
     // selected row (customContextMenuRequested, viewport coordinates)

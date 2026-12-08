@@ -69,10 +69,25 @@ namespace Win7
             //! Asks KWin which process owns a window; the answer arrives as
             //! KWinCallback::windowProcess.
             static void QueryProcess(const QString &uuid);
+            //! Asks KWin for the processes that own a normal window (the
+            //! "Apps" of the Windows 11 layout); the answer arrives as
+            //! KWinCallback::windowProcesses.
+            static void QueryWindowProcesses();
+            //! While on, KWin says which processes own a normal window at
+            //! once and again whenever that changes (a window opens or
+            //! closes), as KWinCallback::windowProcesses: one script stays
+            //! loaded instead of asking KWin for its windows every second.
+            static void WatchWindowProcesses(bool on);
+            //! Restores and activates the first normal window of any of
+            //! these processes (Switch to, in the Windows 11 layout).
+            static void ActivateProcessWindow(const QList<qint64> &pids);
 
         private:
             static void arrange(const QString &mode, const QStringList &uuids);
             static void runScript(const QString &source);
+            //! Loads and starts a KWin script; the id KWin gave it, or -1.
+            static int startScript(const QString &source, const QString &name, const QString &path);
+            static void unloadScript(const QString &name, bool wait);
 
             //! Action numbers of KWin's WindowsRunnerAction enum.
             enum Action
@@ -103,11 +118,14 @@ namespace Win7
 
         public slots:
             Q_SCRIPTABLE void WindowProcess(const QString &uuid, const QString &pid);
+            //! The PIDs of every process with a normal window, comma separated.
+            Q_SCRIPTABLE void WindowProcesses(const QString &pids);
             //! A second start of Task Manager asks the first one to show itself
             Q_SCRIPTABLE void Show();
 
         signals:
             void windowProcess(const QString &uuid, qint64 pid);
+            void windowProcesses(const QList<qint64> &pids);
             void showRequested();
 
         private:

@@ -216,8 +216,10 @@ void ProcessesWidget::setupTable()
     connect(hv, &QHeaderView::sectionMoved, this, [this]() { this->saveTableHeaderState(); });
     connect(hv, &QHeaderView::sectionResized, this, [this]() { this->saveTableHeaderState(); });
 
-    connect(hv, &QHeaderView::sortIndicatorChanged, this, [](int column, Qt::SortOrder order)
+    connect(hv, &QHeaderView::sortIndicatorChanged, this, [this](int column, Qt::SortOrder order)
     {
+        if (!this->m_persistSettings)
+            return;
         CFG->ProcessListSortColumn = column;
         CFG->ProcessListSortOrder  = static_cast<int>(order);
     });
@@ -684,31 +686,46 @@ void ProcessesWidget::showWin7ContextMenu(QAbstractItemView *view, const QPoint 
     if (clicked.isValid() && view->selectionModel() && !view->selectionModel()->isRowSelected(clicked.row(), clicked.parent()))
         view->selectionModel()->select(clicked, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
 
-    const QList<OS::Process> selected = this->selectedProcesses();
-    if (!selected.isEmpty())
+    if (!this->selectedProcesses().isEmpty())
     {
-        const OS::Process proc = selected.first();
-        const pid_t pid = proc.PID;
-        const QString name = proc.Name;
         QMenu menu(this);
+        this->FillProcessMenu(&menu);
+        menu.exec(view->viewport()->mapToGlobal(pos));
+    }
 
-        // Windows 7 order: Open File Location, End Process, End Process Tree,
-        // Set Priority, Set Affinity..., Properties, Go to Service(s)
-        menu.addAction(tr("&Open File Location"), this, [pid]() { Win7::ProcessActions::OpenFileLocation(pid); });
-        menu.addSeparator();
-        menu.addAction(tr("&End Process"), this, [this, pid, name]()
-        {
-            if (Win7::ProcessActions::EndProcess(this, pid, name))
-                QTimer::singleShot(500, this, &ProcessesWidget::RefreshNow);
-        });
-        menu.addAction(tr("End Process &Tree"), this, [this, pid, name]()
-        {
-            if (Win7::ProcessActions::EndProcessTree(this, pid, name))
-                QTimer::singleShot(500, this, &ProcessesWidget::RefreshNow);
-        });
-        menu.addSeparator();
+    this->m_contextMenuTargetIndex = QModelIndex();
+    this->m_tableContextMenuOpen = false;
+    if (this->m_active && this->m_refreshPending && !CFG->RefreshPaused)
+        this->startRefresh();
+}
 
-        QMenu *priorityMenu = menu.addMenu(tr("Set &Priority"));
+void ProcessesWidget::FillProcessMenu(QMenu *menu)
+{
+    const QList<OS::Process> selected = this->selectedProcesses();
+    const bool any = !selected.isEmpty();
+    const OS::Process proc = any ? selected.first() : OS::Process();
+    const pid_t pid = proc.PID;
+    const QString name = proc.Name;
+
+    // Windows 7 order: Open File Location, End Process, End Process Tree,
+    // Set Priority, Set Affinity..., Properties, Go to Service(s)
+    menu->addAction(tr("&Open File Location"), this, [pid]() { Win7::ProcessActions::OpenFileLocation(pid); })->setEnabled(any);
+    menu->addSeparator();
+    menu->addAction(tr("&End Process"), this, [this, pid, name]()
+    {
+        if (Win7::ProcessActions::EndProcess(this, pid, name))
+            QTimer::singleShot(500, this, &ProcessesWidget::RefreshNow);
+    })->setEnabled(any);
+    menu->addAction(tr("End Process &Tree"), this, [this, pid, name]()
+    {
+        if (Win7::ProcessActions::EndProcessTree(this, pid, name))
+            QTimer::singleShot(500, this, &ProcessesWidget::RefreshNow);
+    })->setEnabled(any);
+    menu->addSeparator();
+
+    {
+        QMenu *priorityMenu = menu->addMenu(tr("Set &Priority"));
+        priorityMenu->setEnabled(any);
         auto *group = new QActionGroup(priorityMenu);
         const OS::Process::Win7Priority current = OS::Process::Win7PriorityOf(proc.Priority, proc.Nice);
         const struct { const char *label; OS::Process::Win7Priority value; } priorities[] =
@@ -733,20 +750,13 @@ void ProcessesWidget::showWin7ContextMenu(QAbstractItemView *view, const QPoint 
                 QTimer::singleShot(300, this, &ProcessesWidget::RefreshNow);
             });
         }
-        menu.addAction(tr("Set &Affinity..."), this, [this, pid, name]() { Win7::ProcessActions::SetAffinity(this, pid, name); });
-        menu.addSeparator();
-        menu.addAction(tr("P&roperties"), this, [pid]() { Win7::ProcessActions::Properties(pid); });
-        const QString service = Win7::ProcessActions::ServiceOf(pid);
-        QAction *goToService = menu.addAction(tr("&Go to Service(s)"), this, [this, service]() { emit this->goToServiceRequested(service); });
-        goToService->setEnabled(!service.isEmpty());
-
-        menu.exec(view->viewport()->mapToGlobal(pos));
     }
-
-    this->m_contextMenuTargetIndex = QModelIndex();
-    this->m_tableContextMenuOpen = false;
-    if (this->m_active && this->m_refreshPending && !CFG->RefreshPaused)
-        this->startRefresh();
+    menu->addAction(tr("Set &Affinity..."), this, [this, pid, name]() { Win7::ProcessActions::SetAffinity(this, pid, name); })->setEnabled(any);
+    menu->addSeparator();
+    menu->addAction(tr("P&roperties"), this, [pid]() { Win7::ProcessActions::Properties(pid); })->setEnabled(any);
+    const QString service = any ? Win7::ProcessActions::ServiceOf(pid) : QString();
+    QAction *goToService = menu->addAction(tr("&Go to Service(s)"), this, [this, service]() { emit this->goToServiceRequested(service); });
+    goToService->setEnabled(!service.isEmpty());
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -1271,6 +1281,7 @@ void ProcessesWidget::setupWin7()
     connect(tv->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this]()
     {
         this->m_endProcessButton->setEnabled(!this->selectedPids().isEmpty());
+        emit this->selectionChanged();
     });
     this->m_endProcessButton->setEnabled(false);
     this->updateAllUsersControls();
@@ -1294,6 +1305,61 @@ void ProcessesWidget::endSelectedProcess()
         return;
     if (Win7::ProcessActions::EndProcess(this, selected.first().PID, selected.first().Name))
         QTimer::singleShot(500, this, &ProcessesWidget::RefreshNow);
+}
+
+void ProcessesWidget::SetDetailsPageMode()
+{
+    this->m_persistSettings = false;
+    this->m_tableHeaderPersistenceEnabled = false;
+    this->m_allUsersButton->hide();
+    this->m_allUsersCheck->hide();
+    this->m_endProcessButton->hide();
+
+    // Every user's processes, as the Windows 11 Details page lists them
+    this->m_proxy->ShowOtherUsersProcs = true;
+    this->m_model->SetShowOtherUsersProcs(true);
+    this->m_proxy->ApplyFilters();
+    // With their icons and Windows 11's names
+    this->m_model->SetShowIcons(true);
+    this->m_model->SetWin11Names(true);
+
+    // The Windows 7 columns plus PID and State, which the Details page also
+    // shows, at Windows 11's widths: Name 144, PID 48, Status 100, User name
+    // 80, CPU 40 [TM11]; Memory fits its name, Description is as wide as on
+    // Services. Windows 11 leaves the room right of them empty.
+    QTableView *tv = this->ui->tableView;
+    QHeaderView *hv = tv->horizontalHeader();
+    const QVector<Win7::ColumnWidth> columns = {
+        { OS::ProcessModel::ColName, 144 }, { OS::ProcessModel::ColPid, 48 }, { OS::ProcessModel::ColState, 100 },
+        { OS::ProcessModel::ColUser, 80 }, { OS::ProcessModel::ColCpu, 40 }, { OS::ProcessModel::ColMemPrivate, 170 },
+        { OS::ProcessModel::ColDescription, 500 } };
+    for (int c = 0; c < OS::ProcessModel::ColCount; ++c)
+        hv->setSectionHidden(c, true);
+    for (int i = 0; i < columns.size(); ++i)
+    {
+        hv->setSectionHidden(columns.at(i).Section, false);
+        hv->moveSection(hv->visualIndex(columns.at(i).Section), i);
+        tv->setColumnWidth(columns.at(i).Section, Win7::Scaled(this, columns.at(i).Win7Width));
+    }
+    tv->sortByColumn(OS::ProcessModel::ColName, Qt::AscendingOrder);
+    Win7::StopFittingColumns(tv);
+}
+
+void ProcessesWidget::SetFilterText(const QString &text)
+{
+    // The hidden search field filters both views
+    this->ui->searchEdit->setText(text);
+}
+
+pid_t ProcessesWidget::SelectedPid() const
+{
+    const QList<pid_t> pids = this->selectedPids();
+    return pids.isEmpty() ? 0 : pids.first();
+}
+
+void ProcessesWidget::EndSelectedProcess()
+{
+    this->endSelectedProcess();
 }
 
 void ProcessesWidget::RefreshNow()

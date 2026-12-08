@@ -9,6 +9,9 @@ It was made for [Win7Nux](https://github.com/BuggingDev/Win7Nux), a Windows 7
 desktop for KDE Plasma, and works on any Qt 6 desktop. On KDE Plasma it also
 lists, switches, tiles and keeps windows on top through KWin.
 
+It can also take the layout of the Windows 11 Task Manager in the same
+Windows 7 look, and both layouts have a dark theme.
+
 Every text, default and measurement it copies has a source:
 [docs/windows7.md](docs/windows7.md).
 
@@ -21,6 +24,16 @@ These are screenshots of TuxManager7 on Win7Nux.
 | <img src="screenshots/win7/applications.png" alt="Applications tab" width="270"> | <img src="screenshots/win7/processes.png" alt="Processes tab" width="270"> | <img src="screenshots/win7/services.png" alt="Services tab" width="270"> |
 | **Performance** | **Networking** | **Users** |
 | <img src="screenshots/win7/performance.png" alt="Performance tab" width="270"> | <img src="screenshots/win7/networking.png" alt="Networking tab" width="270"> | <img src="screenshots/win7/users.png" alt="Users tab" width="270"> |
+
+The Windows 11 layout, and the Windows 7 layout in the dark theme:
+
+| Processes | Performance |
+| --- | --- |
+| <img src="screenshots/win11/processes-dark.png" alt="Processes page, Windows 11 layout, dark" width="410"> | <img src="screenshots/win11/performance-dark.png" alt="Performance page, Windows 11 layout, dark" width="410"> |
+| **App history** | **Details** |
+| <img src="screenshots/win11/app-history-dark.png" alt="App history page, Windows 11 layout, dark" width="410"> | <img src="screenshots/win11/details-light.png" alt="Details page, Windows 11 layout, light" width="410"> |
+
+<img src="screenshots/win7/processes-dark.png" alt="Processes tab, Windows 7 layout, dark" width="270">
 
 ## What it does
 
@@ -40,6 +53,16 @@ These are screenshots of TuxManager7 on Win7Nux.
 - **Users:** the logged-in users and their sessions.
 - **Options:** Always On Top, Minimize On Use, Hide When Minimized, and Update
   Speed High, Normal, Low or Paused. Ctrl+Shift+Esc opens it on Win7Nux.
+- **Windows 11 layout** (View > Windows 11 Layout, or Ctrl+Shift+L): the pages
+  of the Windows 11 Task Manager, placed as Windows 11 places them, with the
+  search box, the navigation pane and the command bar. Processes groups apps
+  and their processes with a heat map; Performance shows CPU, memory, every
+  disk, adapter and GPU; Users lists the signed-in users with their
+  processes; App history, Startup apps (the desktop's autostart entries),
+  Details, Services and Settings follow.
+- **Dark theme** (View > App Theme: Light, Dark or Use System Setting): for
+  both layouts. Under Kvantum, the desktop's own Kvantum theme is turned dark
+  on your machine the first time; nothing of it is shipped here.
 
 ## Installing
 

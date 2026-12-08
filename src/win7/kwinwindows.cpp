@@ -266,19 +266,72 @@ namespace
     }
 })();
 )JS";
+
+    const char WINDOW_PROCESSES_SCRIPT[] = R"JS(
+(function () {
+    var all = workspace.windowList(), pids = [];
+    for (var i = 0; i < all.length; ++i) {
+        var w = all[i];
+        if (w.normalWindow && !w.skipTaskbar && w.pid > 0 && pids.indexOf(w.pid) < 0)
+            pids.push(w.pid);
+    }
+    callDBus(%1, %2, "io.github.buggingdev.TaskManager7", "WindowProcesses", pids.join(","));
+})();
+)JS";
+
+    //! Stays loaded: answers at once, then each time the set of processes
+    //! with a window changes. A closing window may still be in the list
+    //! when windowRemoved comes, so it is left out by hand. Menus and
+    //! tooltips open and close often; the same answer is not sent twice.
+    const char WATCH_WINDOW_PROCESSES_SCRIPT[] = R"JS(
+(function () {
+    var last = null;
+    function send(gone) {
+        var all = workspace.windowList(), pids = [];
+        for (var i = 0; i < all.length; ++i) {
+            var w = all[i];
+            if (w !== gone && w.normalWindow && !w.skipTaskbar && w.pid > 0 && pids.indexOf(w.pid) < 0)
+                pids.push(w.pid);
+        }
+        pids.sort(function (a, b) { return a - b; });
+        var text = pids.join(",");
+        if (text === last)
+            return;
+        last = text;
+        callDBus(%1, %2, "io.github.buggingdev.TaskManager7", "WindowProcesses", text);
+    }
+    workspace.windowAdded.connect(function (w) { send(null); });
+    workspace.windowRemoved.connect(function (w) { send(w); });
+    send(null);
+})();
+)JS";
+
+    //! One Task Manager runs per session, so the watcher has a fixed name:
+    //! starting it again also removes one left by a Task Manager that crashed
+    const QString WATCH_SCRIPT_NAME = QStringLiteral("taskmgr7-window-processes");
+    int watchScriptId = -1;
+
+    const char ACTIVATE_PROCESS_WINDOW_SCRIPT[] = R"JS(
+(function () {
+    var pids = %1;
+    var all = workspace.windowList();
+    for (var i = 0; i < all.length; ++i) {
+        var w = all[i];
+        if (w.normalWindow && !w.skipTaskbar && pids.indexOf(w.pid) >= 0) {
+            w.minimized = false;
+            workspace.activeWindow = w;
+            return;
+        }
+    }
+})();
+)JS";
 }
 
-void KWinWindows::runScript(const QString &source)
+int KWinWindows::startScript(const QString &source, const QString &name, const QString &path)
 {
-    static int counter = 0;
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-    if (dir.isEmpty() || !Available())
-        return;
-    const QString name = QStringLiteral("taskmgr7-%1-%2").arg(QCoreApplication::applicationPid()).arg(++counter);
-    const QString path = dir + QLatin1Char('/') + name + QStringLiteral(".js");
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        return;
+        return -1;
     file.write(source.toUtf8());
     file.close();
 
@@ -294,19 +347,34 @@ void KWinWindows::runScript(const QString &source)
                                                                   QStringLiteral("org.kde.kwin.Script"), QStringLiteral("run"));
         QDBusConnection::sessionBus().send(start);
     }
+    // KWin reads the file when the script starts
+    QTimer::singleShot(5000, qApp, [path]() { QFile::remove(path); });
+    return id;
+}
 
-    // KWin reads the file when the script starts; unload it and clean up afterwards
-    QTimer::singleShot(5000, qApp, [path, name, id]()
-    {
-        if (id >= 0)
-        {
-            QDBusMessage unload = QDBusMessage::createMethodCall(KWIN_SERVICE, QStringLiteral("/Scripting"),
-                                                                 QStringLiteral("org.kde.kwin.Scripting"), QStringLiteral("unloadScript"));
-            unload << name;
-            QDBusConnection::sessionBus().send(unload);
-        }
-        QFile::remove(path);
-    });
+void KWinWindows::unloadScript(const QString &name, bool wait)
+{
+    QDBusMessage unload = QDBusMessage::createMethodCall(KWIN_SERVICE, QStringLiteral("/Scripting"),
+                                                         QStringLiteral("org.kde.kwin.Scripting"), QStringLiteral("unloadScript"));
+    unload << name;
+    // On the way out the message must leave before the connection closes
+    if (wait)
+        QDBusConnection::sessionBus().call(unload, QDBus::Block, CALL_TIMEOUT_MS);
+    else
+        QDBusConnection::sessionBus().send(unload);
+}
+
+void KWinWindows::runScript(const QString &source)
+{
+    static int counter = 0;
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (dir.isEmpty() || !Available())
+        return;
+    const QString name = QStringLiteral("taskmgr7-%1-%2").arg(QCoreApplication::applicationPid()).arg(++counter);
+    const int id = startScript(source, name, dir + QLatin1Char('/') + name + QStringLiteral(".js"));
+    // A short script is done long before; unload it
+    if (id >= 0)
+        QTimer::singleShot(5000, qApp, [name]() { unloadScript(name, false); });
 }
 
 void KWinWindows::arrange(const QString &mode, const QStringList &uuids)
@@ -344,6 +412,60 @@ void KWinWindows::QueryProcess(const QString &uuid)
                                                             jsString(KWinCallback::Path())));
 }
 
+void KWinWindows::QueryWindowProcesses()
+{
+    KWinCallback::Instance();   // make sure the answer has somewhere to go
+    runScript(QString::fromLatin1(WINDOW_PROCESSES_SCRIPT).arg(jsString(QDBusConnection::sessionBus().baseService()),
+                                                               jsString(KWinCallback::Path())));
+}
+
+void KWinWindows::WatchWindowProcesses(bool on)
+{
+    if (!on)
+    {
+        if (watchScriptId >= 0)
+        {
+            watchScriptId = -1;
+            unloadScript(WATCH_SCRIPT_NAME, false);
+        }
+        return;
+    }
+    if (watchScriptId >= 0)
+        return;
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (dir.isEmpty() || !Available())
+        return;
+    static bool cleanupConnected = false;
+    if (!cleanupConnected)
+    {
+        cleanupConnected = true;
+        QObject::connect(qApp, &QCoreApplication::aboutToQuit, []()
+        {
+            if (watchScriptId >= 0)
+            {
+                watchScriptId = -1;
+                unloadScript(WATCH_SCRIPT_NAME, true);
+            }
+        });
+    }
+    KWinCallback::Instance();   // make sure the answers have somewhere to go
+    unloadScript(WATCH_SCRIPT_NAME, true);
+    const QString source = QString::fromLatin1(WATCH_WINDOW_PROCESSES_SCRIPT)
+                               .arg(jsString(QDBusConnection::sessionBus().baseService()), jsString(KWinCallback::Path()));
+    watchScriptId = startScript(source, WATCH_SCRIPT_NAME,
+                                dir + QLatin1Char('/') + WATCH_SCRIPT_NAME + QLatin1Char('-')
+                                    + QString::number(QCoreApplication::applicationPid()) + QStringLiteral(".js"));
+}
+
+void KWinWindows::ActivateProcessWindow(const QList<qint64> &pids)
+{
+    QStringList items;
+    for (qint64 pid : pids)
+        items.append(QString::number(pid));
+    runScript(QString::fromLatin1(ACTIVATE_PROCESS_WINDOW_SCRIPT)
+                  .arg(QLatin1Char('[') + items.join(QLatin1Char(',')) + QLatin1Char(']')));
+}
+
 // ── KWinCallback ──────────────────────────────────────────────────────────────
 
 KWinCallback::KWinCallback(QObject *parent) : QObject(parent)
@@ -363,6 +485,19 @@ void KWinCallback::WindowProcess(const QString &uuid, const QString &pid)
     const qint64 value = pid.toLongLong(&ok);
     if (ok && value > 0)
         emit this->windowProcess(uuid, value);
+}
+
+void KWinCallback::WindowProcesses(const QString &pids)
+{
+    QList<qint64> values;
+    for (const QString &item : pids.split(QLatin1Char(','), Qt::SkipEmptyParts))
+    {
+        bool ok = false;
+        const qint64 value = item.trimmed().toLongLong(&ok);
+        if (ok && value > 0)
+            values.append(value);
+    }
+    emit this->windowProcesses(values);
 }
 
 void KWinCallback::Show()

@@ -138,7 +138,7 @@ void UsersPage::SetInterval(int ms)
     this->m_timer->setInterval(qMax(2000, ms));
 }
 
-QList<UsersPage::Session> UsersPage::loadSessions()
+QList<UsersPage::Session> UsersPage::LoadSessions()
 {
     QList<Session> sessions;
     const QDir dir(QStringLiteral("/run/systemd/sessions"));
@@ -180,7 +180,7 @@ QList<UsersPage::Session> UsersPage::loadSessions()
 void UsersPage::RefreshNow()
 {
     const QString selected = this->selectedSessionId();
-    const QList<Session> sessions = loadSessions();
+    const QList<Session> sessions = LoadSessions();
 
     this->m_list->setSortingEnabled(false);
     this->m_list->clear();
