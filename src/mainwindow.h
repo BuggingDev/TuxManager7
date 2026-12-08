@@ -54,6 +54,11 @@ class MainWindow : public QMainWindow
         MainWindow(QWidget *parent = nullptr);
         ~MainWindow();
 
+    public slots:
+        //! Another start of Task Manager (Ctrl+Shift+Esc, the taskbar menu)
+        //! brings this window back, from the notification area too
+        void ShowFromElsewhere();
+
     protected:
         void closeEvent(QCloseEvent *event) override;
         void changeEvent(QEvent *event) override;

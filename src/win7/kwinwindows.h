@@ -63,6 +63,9 @@ namespace Win7
             //! Options > Always On Top: keep the normal windows of a process
             //! with this caption above others.
             static void SetKeepAbove(qint64 pid, const QString &caption, bool above);
+            //! Restores and activates the normal windows of a process with
+            //! this caption (KWin would otherwise refuse the focus change)
+            static void ActivateWindow(qint64 pid, const QString &caption);
             //! Asks KWin which process owns a window; the answer arrives as
             //! KWinCallback::windowProcess.
             static void QueryProcess(const QString &uuid);
@@ -95,12 +98,17 @@ namespace Win7
         public:
             static KWinCallback *Instance();
             static QString Path() { return QStringLiteral("/TaskManager7"); }
+            //! Bus name of the running Task Manager (one per session)
+            static QString Service() { return QStringLiteral("io.github.buggingdev.TaskManager7"); }
 
         public slots:
             Q_SCRIPTABLE void WindowProcess(const QString &uuid, const QString &pid);
+            //! A second start of Task Manager asks the first one to show itself
+            Q_SCRIPTABLE void Show();
 
         signals:
             void windowProcess(const QString &uuid, qint64 pid);
+            void showRequested();
 
         private:
             explicit KWinCallback(QObject *parent = nullptr);

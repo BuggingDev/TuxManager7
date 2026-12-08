@@ -37,6 +37,9 @@ screenshots in the README are of TuxManager7 itself.
 - Notification area menu: Restore, Close, separator, Always on Top [WRC].
 - Double-clicking the empty part of the window hides or shows the menu bar,
   tabs and status bar [M2].
+- One Task Manager at a time: starting it again (Ctrl+Shift+Esc, the taskbar
+  menu) shows the running one; a new one starts only if the running one does
+  not answer [SU980][ROS].
 
 ## Tabs
 
@@ -213,6 +216,8 @@ Forums and articles:
 
 - MW https://www.mathworks.com/matlabcentral/answers/45127-home-pc-or-workstation-for-matlab
 - SU2 https://superuser.com/questions/504408
+- SU980 https://superuser.com/questions/980662/open-multiple-instances-of-taskmanager
+- ROS https://reactos.org/archives/public/ros-dev/2009-February/011145.html
 - ED https://edracing.com/edr/Data-usage.php
 - ET https://www.elitetrader.com/et/threads/broadband-speed-upgrade-question.205587/
 - TRN https://www.techrepublic.com/forums/discussions/how-does-a-web-page-consume-resources/

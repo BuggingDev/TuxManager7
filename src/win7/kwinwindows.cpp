@@ -239,6 +239,20 @@ namespace
 })();
 )JS";
 
+    const char ACTIVATE_WINDOW_SCRIPT[] = R"JS(
+(function () {
+    var pid = %1, caption = %2;
+    var all = workspace.windowList();
+    for (var i = 0; i < all.length; ++i) {
+        var w = all[i];
+        if (w.pid === pid && w.normalWindow && w.caption === caption) {
+            w.minimized = false;
+            workspace.activeWindow = w;
+        }
+    }
+})();
+)JS";
+
     const char QUERY_PROCESS_SCRIPT[] = R"JS(
 (function () {
     function norm(u) { return String(u).replace(/[{}]/g, "").toLowerCase(); }
@@ -315,6 +329,11 @@ void KWinWindows::SetKeepAbove(qint64 pid, const QString &caption, bool above)
                                                          above ? QStringLiteral("true") : QStringLiteral("false")));
 }
 
+void KWinWindows::ActivateWindow(qint64 pid, const QString &caption)
+{
+    runScript(QString::fromLatin1(ACTIVATE_WINDOW_SCRIPT).arg(QString::number(pid), jsString(caption)));
+}
+
 void KWinWindows::QueryProcess(const QString &uuid)
 {
     KWinCallback::Instance();   // make sure the answer has somewhere to go
@@ -344,4 +363,9 @@ void KWinCallback::WindowProcess(const QString &uuid, const QString &pid)
     const qint64 value = pid.toLongLong(&ok);
     if (ok && value > 0)
         emit this->windowProcess(uuid, value);
+}
+
+void KWinCallback::Show()
+{
+    emit this->showRequested();
 }

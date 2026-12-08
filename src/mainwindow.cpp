@@ -492,6 +492,19 @@ void MainWindow::applyAlwaysOnTop()
         this->show();
 }
 
+void MainWindow::ShowFromElsewhere()
+{
+    this->restoreFromTray();
+    // KWin keeps the focus where it is for a window that did not ask for it
+    // with an activation token; a KWin script may activate it (once a window
+    // hidden in the notification area is mapped again)
+    QTimer::singleShot(300, this, [this]()
+    {
+        if (Win7::KWinWindows::Available())
+            Win7::KWinWindows::ActivateWindow(QCoreApplication::applicationPid(), this->windowTitle());
+    });
+}
+
 void MainWindow::restoreFromTray()
 {
     this->showNormal();

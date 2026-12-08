@@ -21,8 +21,11 @@
 #include "i18n.h"
 #include "logger.h"
 #include "globals.h"
+#include "win7/kwinwindows.h"
 
 #include <QApplication>
+#include <QDBusConnection>
+#include <QDBusMessage>
 #include <QCommandLineParser>
 #include <QCommandLineOption>
 #include <QIcon>
@@ -112,9 +115,27 @@ int main(int argc, char *argv[])
     // created, so all tr() calls already resolve to the right text.
     I18n::InstallTranslators();
 
+    // Windows 7 runs one Task Manager: starting it again shows the open one
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    if (bus.isConnected())
+    {
+        Win7::KWinCallback::Instance();   // the /TaskManager7 object
+        if (!bus.registerService(Win7::KWinCallback::Service()))
+        {
+            QDBusMessage show = QDBusMessage::createMethodCall(Win7::KWinCallback::Service(), Win7::KWinCallback::Path(),
+                                                               Win7::KWinCallback::Service(), QStringLiteral("Show"));
+            if (bus.call(show, QDBus::Block, 3000).type() == QDBusMessage::ReplyMessage)
+            {
+                LOG_INFO("Task Manager is already running: showing it");
+                return 0;
+            }
+        }
+    }
+
     LOG_INFO(QString("%1 %2 starting (verbosity=%3)").arg(a.applicationName(), a.applicationVersion()).arg(verbosity));
 
     MainWindow w;
+    QObject::connect(Win7::KWinCallback::Instance(), &Win7::KWinCallback::showRequested, &w, &MainWindow::ShowFromElsewhere);
     w.show();
     return a.exec();
 }
