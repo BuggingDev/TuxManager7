@@ -11,7 +11,7 @@
    </rect>
   </property>
   <property name="windowTitle">
-   <string>About TuxManager</string>
+   <string>About Task Manager</string>
   </property>
   <widget class="QPushButton" name="closeButton">
    <property name="geometry">
@@ -162,7 +162,7 @@
     </font>
    </property>
    <property name="text">
-    <string>A Linux Task Manager alternative built with Qt6, inspired by the Windows Task Manager but designed to go further - providing deep visibility into system processes, performance metrics, users, and services.&lt;br&gt;&lt;br&gt;&lt;a href=&quot;https://github.com/benapetr/TuxManager&quot;&gt;https://github.com/benapetr/TuxManager&lt;/a&gt;&lt;br&gt;&lt;br&gt;License - GPL-3.0-or-later</string>
+    <string>The Windows 7 edition of Tux Manager: the six tabs, menus, meters and graphs of the Windows 7 Task Manager on Linux. Made for the Win7Nux desktop by BuggingDev.&lt;br&gt;&lt;br&gt;&lt;a href=&quot;https://github.com/BuggingDev/TuxManager7&quot;&gt;https://github.com/BuggingDev/TuxManager7&lt;/a&gt;&lt;br&gt;Based on Tux Manager: &lt;a href=&quot;https://github.com/benapetr/TuxManager&quot;&gt;https://github.com/benapetr/TuxManager&lt;/a&gt;&lt;br&gt;&lt;br&gt;License - GPL-3.0-or-later</string>
    </property>
    <property name="textFormat">
     <enum>Qt::TextFormat::RichText</enum>

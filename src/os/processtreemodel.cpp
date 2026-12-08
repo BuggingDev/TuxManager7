@@ -88,7 +88,7 @@ QVariant ProcessTreeModel::data(const QModelIndex &index, int role) const
 
     if (role == Qt::DecorationRole)
     {
-        if (index.column() == ColName && this->m_appRegistry)
+        if (index.column() == ColName && this->m_appRegistry && this->m_showIcons)
             return this->m_appRegistry->IconFor(proc.IconName);
         return {};
     }
@@ -101,12 +101,14 @@ QVariant ProcessTreeModel::data(const QModelIndex &index, int role) const
             case ColName:     return proc.Name;
             case ColUser:     return proc.User;
             case ColState:    return Process::GetStateString(proc.State);
-            case ColCpu:      return QString::number(proc.CPUPercent, 'f', 1) + " %";
-            case ColMemRss:   return Misc::FormatKiB(proc.VMRssKb, 0);
-            case ColMemVirt:  return Misc::FormatKiB(proc.vmSizeKb, 0);
-            case ColMemShared:return Misc::FormatKiB(proc.SharedKb, 0);
-            case ColMemText:  return Misc::FormatKiB(proc.TextKb, 0);
-            case ColMemData:  return Misc::FormatKiB(proc.DataKb, 0);
+            case ColCpu:      return Process::Win7Cpu(proc.CPUPercent);
+            case ColMemRss:   return Process::Win7Kb(proc.VMRssKb);
+            case ColMemVirt:  return Process::Win7Kb(proc.vmSizeKb);
+            case ColMemShared:return Process::Win7Kb(proc.SharedKb);
+            case ColMemText:  return Process::Win7Kb(proc.TextKb);
+            case ColMemData:  return Process::Win7Kb(proc.DataKb);
+            case ColMemPrivate: return Process::Win7Kb(proc.PrivateKb());
+            case ColDescription: return proc.Description;
             case ColIoReads:  return proc.IOTotalsAvailable ? Misc::FormatBytes(proc.IOReadBytes, 0) : QString("?");
             case ColIoWrites: return proc.IOTotalsAvailable ? Misc::FormatBytes(proc.IOWriteBytes, 0) : QString("?");
             case ColIoReadsPerSec:
@@ -118,7 +120,7 @@ QVariant ProcessTreeModel::data(const QModelIndex &index, int role) const
                     return QString("?");
                 return proc.IORatesAvailable ? Misc::FormatBytesPerSecond(proc.IOWriteBps) : tr("measuring...");
             case ColThreads:  return proc.Threads;
-            case ColPriority: return proc.Priority;
+            case ColPriority: return Process::Win7PriorityClass(proc.Priority, proc.Nice);
             case ColNice:     return proc.Nice;
             case ColCmdline:  return proc.CmdLine;
             default: break;
@@ -155,6 +157,7 @@ QVariant ProcessTreeModel::data(const QModelIndex &index, int role) const
             case ColThreads:  return proc.Threads;
             case ColPriority: return proc.Priority;
             case ColNice:     return proc.Nice;
+            case ColMemPrivate: return static_cast<qulonglong>(proc.PrivateKb());
             default:          return data(index, Qt::DisplayRole);
         }
     }
@@ -163,7 +166,9 @@ QVariant ProcessTreeModel::data(const QModelIndex &index, int role) const
     {
         switch (static_cast<Column>(index.column()))
         {
+            case ColPid:
             case ColCpu:
+            case ColMemPrivate:
             case ColMemRss:
             case ColMemVirt:
             case ColMemShared:
@@ -248,23 +253,25 @@ QString ProcessTreeModel::columnHeader(Column col)
     switch (col)
     {
         case ColPid:      return tr("PID");
-        case ColName:     return tr("Name");
-        case ColUser:     return tr("User");
+        case ColName:     return tr("Image Name");
+        case ColUser:     return tr("User Name");
         case ColState:    return tr("State");
-        case ColCpu:      return tr("CPU %");
-        case ColMemRss:   return tr("MEM RES");
-        case ColMemVirt:  return tr("MEM VIRT");
-        case ColMemShared:return tr("MEM SHR");
-        case ColMemText:  return tr("MEM TEXT");
-        case ColMemData:  return tr("MEM DATA");
-        case ColIoReads:  return tr("IO Reads");
-        case ColIoWrites: return tr("IO Writes");
-        case ColIoReadsPerSec: return tr("IO Read/s");
-        case ColIoWritesPerSec:return tr("IO Write/s");
+        case ColCpu:      return tr("CPU");
+        case ColMemRss:   return tr("Working Set (Memory)");
+        case ColMemVirt:  return tr("Virtual Size");
+        case ColMemShared:return tr("Shared Memory");
+        case ColMemText:  return tr("Code Size");
+        case ColMemData:  return tr("Data Size");
+        case ColIoReads:  return tr("I/O Read Bytes");
+        case ColIoWrites: return tr("I/O Write Bytes");
+        case ColIoReadsPerSec: return tr("I/O Read Bytes/s");
+        case ColIoWritesPerSec:return tr("I/O Write Bytes/s");
         case ColThreads:  return tr("Threads");
-        case ColPriority: return tr("Priority");
+        case ColPriority: return tr("Base Pri");
         case ColNice:     return tr("Nice");
-        case ColCmdline:  return tr("Command");
+        case ColCmdline:  return tr("Command Line");
+        case ColMemPrivate: return tr("Memory (Private Working Set)");
+        case ColDescription: return tr("Description");
         default:          return {};
     }
 }

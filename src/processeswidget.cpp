@@ -24,8 +24,15 @@
 #include "runtaskdialog.h"
 #include "ui_processeswidget.h"
 #include "ui/uihelper.h"
+#include "win7/processactions.h"
+#include "win7/selectcolumnsdialog.h"
+#include "win7/win7views.h"
+#include "win7/win7widgets.h"
 
 #include <QAction>
+#include <QActionGroup>
+#include <QCheckBox>
+#include <QHBoxLayout>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QHeaderView>
@@ -59,8 +66,11 @@ ProcessesWidget::ProcessesWidget(OS::ProcessRefreshService *processRefreshServic
     , m_processRefreshService(processRefreshService)
 {
     this->ui->setupUi(this);
+    // before setupTable() configures and connects the header
+    Win7::HeaderView::Install(this->ui->tableView);
 
     this->setupTable();
+    this->setupWin7();
 
     connect(this->ui->searchEdit, &QLineEdit::textChanged, this, [this](const QString &text)
     {
@@ -151,7 +161,9 @@ bool ProcessesWidget::selectProcessInTree(pid_t pid)
 
 void ProcessesWidget::setupTable()
 {
-    static constexpr int PROCESS_COLUMN_SCHEMA_VERSION = 2;
+    // 3: Windows 7 default columns (TuxManager7)
+    // 4: Windows 7 column widths, fitted to the list
+    static constexpr int PROCESS_COLUMN_SCHEMA_VERSION = 4;
     const int savedProcessColumnSchemaVersion = CFG->ProcessColumnSchemaVersion;
     const bool resetProcessHeaderState = savedProcessColumnSchemaVersion < 1;
     const bool migrateProcessNameFirstLayout = savedProcessColumnSchemaVersion < 2;
@@ -193,7 +205,7 @@ void ProcessesWidget::setupTable()
     hv->setStretchLastSection(false);
     hv->setContextMenuPolicy(Qt::CustomContextMenu);
     hv->setSectionResizeMode(QHeaderView::Interactive);
-    hv->setSectionResizeMode(OS::ProcessModel::ColCmdline, QHeaderView::Stretch);
+    hv->setMinimumSectionSize(30);
     connect(hv, &QHeaderView::customContextMenuRequested, this, [this, hv](const QPoint &pos)
     {
         this->showHeaderContextMenu(hv, OS::ProcessModel::ColCount, [this](int col)
@@ -216,6 +228,7 @@ void ProcessesWidget::setupTable()
     tv->setContextMenuPolicy(Qt::CustomContextMenu);
 
     connect(tv, &QTableView::customContextMenuRequested, this, &ProcessesWidget::onTableContextMenu);
+    Win7::OpenKeyboardMenusAtSelection(tv);
 
     // Reasonable default column widths
     tv->setColumnWidth(OS::ProcessModel::ColPid,      60);
@@ -256,6 +269,28 @@ void ProcessesWidget::setupTable()
         // lead both process views, then preserve any column order chosen by the user.
         hv->moveSection(hv->visualIndex(OS::ProcessModel::ColName), 0);
     }
+    // Also when nothing was saved yet (the tab was never shown)
+    if (savedProcessColumnSchemaVersion < 4 || CFG->ProcessListHeaderState.isEmpty())
+    {
+        // Windows 7 shows Image Name, User Name, CPU, Memory (Private Working Set)
+        // and Description, sorted by Image Name; measured widths 91, 64, 33, 70
+        // and 74 px fill the list less a scroll bar
+        for (int c = 0; c < OS::ProcessModel::ColCount; ++c)
+            hv->setSectionHidden(c, true);
+        const QVector<Win7::ColumnWidth> columns = {
+            { OS::ProcessModel::ColName, 91 }, { OS::ProcessModel::ColUser, 64 }, { OS::ProcessModel::ColCpu, 33 },
+            { OS::ProcessModel::ColMemPrivate, 70 }, { OS::ProcessModel::ColDescription, 74 } };
+        for (int i = 0; i < columns.size(); ++i)
+        {
+            hv->setSectionHidden(columns.at(i).Section, false);
+            hv->moveSection(hv->visualIndex(columns.at(i).Section), i);
+            tv->setColumnWidth(columns.at(i).Section, Win7::Scaled(this, columns.at(i).Win7Width));
+        }
+        tv->setColumnWidth(OS::ProcessModel::ColPid, Win7::Scaled(this, 50));
+        tv->setColumnWidth(OS::ProcessModel::ColCmdline, Win7::Scaled(this, 300));
+        tv->sortByColumn(OS::ProcessModel::ColName, Qt::AscendingOrder);
+        Win7::FitColumnsWhenShown(tv, hv, columns);
+    }
     this->m_tableHeaderPersistenceEnabled = true;
 
     this->m_treeView->setModel(this->m_treeProxy);
@@ -277,7 +312,6 @@ void ProcessesWidget::setupTable()
     treeHeader->setContextMenuPolicy(Qt::CustomContextMenu);
     treeHeader->setSectionResizeMode(QHeaderView::Interactive);
     treeHeader->setStretchLastSection(false);
-    treeHeader->setSectionResizeMode(OS::ProcessTreeModel::ColCmdline, QHeaderView::Stretch);
     connect(treeHeader, &QHeaderView::customContextMenuRequested, this, [this, treeHeader](const QPoint &pos)
     {
         this->showHeaderContextMenu(treeHeader, OS::ProcessTreeModel::ColCount, [this](int col)
@@ -322,7 +356,9 @@ void ProcessesWidget::setupTable()
     if (migrateProcessNameFirstLayout)
         treeHeader->moveSection(treeHeader->visualIndex(OS::ProcessTreeModel::ColName), 0);
     this->m_treeView->setColumnWidth(OS::ProcessTreeModel::ColPid, 65);
-    this->syncAllProcessColumnVisibility();
+    // Not syncAllProcessColumnVisibility(): it shows every column visible in
+    // either view, and the unused tree keeps the upstream columns
+    this->copyTableColumnsToTree();
     this->m_treeHeaderPersistenceEnabled = true;
     if (savedProcessColumnSchemaVersion < PROCESS_COLUMN_SCHEMA_VERSION)
     {
@@ -331,12 +367,13 @@ void ProcessesWidget::setupTable()
         this->saveTreeHeaderState();
     }
     connect(this->m_treeView, &QTreeView::customContextMenuRequested, this, &ProcessesWidget::onTreeContextMenu);
+    Win7::OpenKeyboardMenusAtSelection(this->m_treeView);
 
-    // Del keyboard shortcut to terminate process
-    QAction *terminate_action = new QAction(tr("Terminate  (SIGTERM)"), this);
+    // Del keyboard shortcut: End Process (with the Windows 7 confirmation)
+    QAction *terminate_action = new QAction(tr("&End Process"), this);
     terminate_action->setShortcut(QKeySequence::Delete);
     terminate_action->setShortcutContext(Qt::WidgetShortcut);
-    connect(terminate_action, &QAction::triggered, this, &ProcessesWidget::terminateSelectedProcesses);
+    connect(terminate_action, &QAction::triggered, this, &ProcessesWidget::endSelectedProcess);
     tv->addAction(terminate_action);
     this->m_treeView->addAction(terminate_action);
 
@@ -497,12 +534,29 @@ void ProcessesWidget::onRefreshFinished(int consumer, quint64 token, const QList
 
     // Update once after both models are ready, including thread-only changes.
     this->updateStatusBar();
+    if (this->m_pendingSelectPid > 0 && this->SelectProcessByPid(this->m_pendingSelectPid))
+        this->m_pendingSelectPid = 0;
 
     if (this->m_active && this->m_refreshPending && !CFG->RefreshPaused)
     {
         this->m_refreshPending = false;
         QMetaObject::invokeMethod(this, &ProcessesWidget::startRefresh, Qt::QueuedConnection);
     }
+}
+
+void ProcessesWidget::GoToProcess(pid_t pid)
+{
+    this->ui->tableView->setFocus();
+    if (this->SelectProcessByPid(pid))
+        return;
+    // It may belong to another user: show everyone's processes, then select it
+    this->m_pendingSelectPid = pid;
+    if (!this->m_proxy->ShowOtherUsersProcs)
+    {
+        this->setShowOtherUsersProcesses(true);
+        this->updateAllUsersControls();
+    }
+    this->RefreshNow();
 }
 
 void ProcessesWidget::onHeaderContextMenu(const QPoint &pos)
@@ -613,196 +667,83 @@ void ProcessesWidget::updateIOMetricsEnabledState(bool triggerImmediateRefresh)
 
 void ProcessesWidget::onTableContextMenu(const QPoint &pos)
 {
-    // Pause refresh during context menu so we don't loose the selection
-    this->m_tableContextMenuOpen = true;
-
-    const QModelIndex clickedIndex = this->ui->tableView->indexAt(pos);
-    const QModelIndex targetIndex = clickedIndex.isValid() ? clickedIndex : this->ui->tableView->currentIndex();
-    this->m_contextMenuTargetIndex = targetIndex;
-    const bool hasTargetCell = targetIndex.isValid();
-    const QModelIndexList selectedRowsIdx = this->ui->tableView->selectionModel()->selectedRows();
-    QList<int> selectedRows;
-    selectedRows.reserve(selectedRowsIdx.size());
-    for (const QModelIndex &idx : selectedRowsIdx)
-        selectedRows.append(idx.row());
-    std::sort(selectedRows.begin(), selectedRows.end());
-    const bool hasSelectedRows = !selectedRows.isEmpty();
-    const bool multipleRowsSelected = selectedRows.size() > 1;
-    const bool hasRowTarget = hasTargetCell || hasSelectedRows;
-
-    const QList<pid_t> pids = this->selectedPids();
-    const bool hasSelection = !pids.isEmpty();
-
-    QMenu menu(this);
-
-    // ── Copy submenu ────────────────────────────────────────────────────────
-    QMenu *copyMenu = menu.addMenu(tr("Copy"));
-
-    QAction *copyRowAct = copyMenu->addAction(tr("Entire row"));
-    copyRowAct->setEnabled(hasRowTarget);
-    connect(copyRowAct, &QAction::triggered, this, &ProcessesWidget::copyRowSelectionToClipboard);
-
-    QAction *copyCellAct = copyMenu->addAction(tr("Selected cell"));
-    copyCellAct->setEnabled(hasTargetCell && !multipleRowsSelected);
-    connect(copyCellAct, &QAction::triggered, this, &ProcessesWidget::copyCellSelectionToClipboard);
-
-    QString copyPIDLabel;
-    if (multipleRowsSelected)
-        copyPIDLabel = tr("PIDs");
-    else
-        copyPIDLabel = tr("PID");
-
-    QAction *copyPidAct = copyMenu->addAction(copyPIDLabel);
-    copyPidAct->setEnabled(hasSelection);
-    connect(copyPidAct, &QAction::triggered, this, &ProcessesWidget::copySelectedPidsToClipboard);
-
-    menu.addSeparator();
-
-    // ── View submenu — always visible ────────────────────────────────────────
-    QMenu *viewMenu = menu.addMenu(tr("View"));
-
-    QAction *kernelAct = viewMenu->addAction(tr("Kernel tasks"));
-    kernelAct->setCheckable(true);
-    kernelAct->setChecked(this->m_proxy->ShowKernelTasks);
-    connect(kernelAct, &QAction::toggled, this, &ProcessesWidget::setShowKernelTasks);
-
-    QAction *otherUsersAct = viewMenu->addAction(tr("Processes of other users"));
-    otherUsersAct->setCheckable(true);
-    otherUsersAct->setChecked(this->m_proxy->ShowOtherUsersProcs);
-    connect(otherUsersAct, &QAction::toggled, this, &ProcessesWidget::setShowOtherUsersProcesses);
-
-    QAction *iconsAct = viewMenu->addAction(tr("Show icons"));
-    iconsAct->setCheckable(true);
-    iconsAct->setChecked(CFG->ShowProcessIcons);
-    connect(iconsAct, &QAction::toggled, this, &ProcessesWidget::setShowIcons);
-
-    viewMenu->addSeparator();
-    QAction *tableModeAct = viewMenu->addAction(tr("Table view"));
-    tableModeAct->setCheckable(true);
-    tableModeAct->setChecked(!this->m_treeViewMode);
-    connect(tableModeAct, &QAction::triggered, this, [this]() { this->setTreeViewMode(false); });
-
-    QAction *treeModeAct = viewMenu->addAction(tr("Tree view"));
-    treeModeAct->setCheckable(true);
-    treeModeAct->setChecked(this->m_treeViewMode);
-    connect(treeModeAct, &QAction::triggered, this, [this]() { this->setTreeViewMode(true); });
-    // ── Send signal submenu — requires selection ────────────────────────────
-    menu.addSeparator();
-    QMenu *signalMenu = menu.addMenu(tr("Send signal"));
-    signalMenu->setEnabled(hasSelection);
-
-    struct { const char *label; int sig; } commonSignals[] =
-    {
-        { "SIGTERM  (15) — Terminate",   SIGTERM  },
-        { "SIGKILL   (9) — Kill (force)", SIGKILL  },
-        { "SIGHUP    (1) — Hangup",       SIGHUP   },
-        { "SIGSTOP  (19) — Stop",         SIGSTOP  },
-        { "SIGCONT  (18) — Continue",     SIGCONT  },
-        { "SIGINT    (2) — Interrupt",    SIGINT   },
-        { "SIGUSR1  (10) — User 1",       SIGUSR1  },
-        { "SIGUSR2  (12) — User 2",       SIGUSR2  },
-    };
-    for (const auto &s : commonSignals)
-    {
-        QAction *a = signalMenu->addAction(tr(s.label));
-        a->setData(s.sig);
-        connect(a, &QAction::triggered, this, [this, s]()
-        {
-            this->sendSignalToSelected(s.sig);
-        });
-    }
-
-    signalMenu->addSeparator();
-    QAction *customSig = signalMenu->addAction(tr("Custom signal..."));
-    connect(customSig, &QAction::triggered, this, &ProcessesWidget::promptAndSendCustomSignal);
-
-    // ── Quick-access kill / term — requires selection ───────────────────────
-    menu.addSeparator();
-    QAction *termAction = menu.addAction(tr("Terminate  (SIGTERM)"));
-    termAction->setEnabled(hasSelection);
-    termAction->setShortcut(QKeySequence::Delete);
-    termAction->setShortcutVisibleInContextMenu(true);
-    connect(termAction, &QAction::triggered, this, &ProcessesWidget::terminateSelectedProcesses);
-
-    QAction *killAction = menu.addAction(tr("Kill  (SIGKILL)"));
-    killAction->setEnabled(hasSelection);
-    killAction->setIcon(style()->standardIcon(QStyle::SP_MessageBoxCritical));
-    connect(killAction, &QAction::triggered, this, &ProcessesWidget::killSelectedProcesses);
-
-    // ── Priority ─────────────────────────────────────────────────────────────
-    menu.addSeparator();
-    QAction *reniceAction = menu.addAction(tr("Change priority (renice)..."));
-    reniceAction->setEnabled(hasSelection);
-    connect(reniceAction, &QAction::triggered, this, &ProcessesWidget::reniceSelected);
-
-    menu.addSeparator();
-    UIHelper::AddRefreshIntervalContextMenu(&menu, this->m_refreshTimer, this->m_active);
-    UIHelper::AddGlobalContextMenuItems(&menu, this);
-
-    menu.exec(this->ui->tableView->viewport()->mapToGlobal(pos));
-
-    this->m_contextMenuTargetIndex = QModelIndex();
-    this->m_tableContextMenuOpen = false;
-    if (this->m_active && this->m_refreshPending && !CFG->RefreshPaused)
-        this->startRefresh();
+    this->showWin7ContextMenu(this->ui->tableView, pos);
 }
 
 void ProcessesWidget::onTreeContextMenu(const QPoint &pos)
 {
+    this->showWin7ContextMenu(this->m_treeView, pos);
+}
+
+void ProcessesWidget::showWin7ContextMenu(QAbstractItemView *view, const QPoint &pos)
+{
+    // Pause refresh during context menu so we don't loose the selection
     this->m_tableContextMenuOpen = true;
-    QMenu menu(this);
 
-    QMenu *viewMenu = menu.addMenu(tr("View"));
-    QAction *kernelAct = viewMenu->addAction(tr("Kernel tasks"));
-    kernelAct->setCheckable(true);
-    kernelAct->setChecked(this->m_proxy->ShowKernelTasks);
-    connect(kernelAct, &QAction::toggled, this, &ProcessesWidget::setShowKernelTasks);
+    const QModelIndex clicked = view->indexAt(pos);
+    if (clicked.isValid() && view->selectionModel() && !view->selectionModel()->isRowSelected(clicked.row(), clicked.parent()))
+        view->selectionModel()->select(clicked, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
 
-    QAction *otherUsersAct = viewMenu->addAction(tr("Processes of other users"));
-    otherUsersAct->setCheckable(true);
-    otherUsersAct->setChecked(this->m_proxy->ShowOtherUsersProcs);
-    connect(otherUsersAct, &QAction::toggled, this, &ProcessesWidget::setShowOtherUsersProcesses);
+    const QList<OS::Process> selected = this->selectedProcesses();
+    if (!selected.isEmpty())
+    {
+        const OS::Process proc = selected.first();
+        const pid_t pid = proc.PID;
+        const QString name = proc.Name;
+        QMenu menu(this);
 
-    QAction *iconsAct = viewMenu->addAction(tr("Show icons"));
-    iconsAct->setCheckable(true);
-    iconsAct->setChecked(CFG->ShowProcessIcons);
-    connect(iconsAct, &QAction::toggled, this, &ProcessesWidget::setShowIcons);
+        // Windows 7 order: Open File Location, End Process, End Process Tree,
+        // Set Priority, Set Affinity..., Properties, Go to Service(s)
+        menu.addAction(tr("&Open File Location"), this, [pid]() { Win7::ProcessActions::OpenFileLocation(pid); });
+        menu.addSeparator();
+        menu.addAction(tr("&End Process"), this, [this, pid, name]()
+        {
+            if (Win7::ProcessActions::EndProcess(this, pid, name))
+                QTimer::singleShot(500, this, &ProcessesWidget::RefreshNow);
+        });
+        menu.addAction(tr("End Process &Tree"), this, [this, pid, name]()
+        {
+            if (Win7::ProcessActions::EndProcessTree(this, pid, name))
+                QTimer::singleShot(500, this, &ProcessesWidget::RefreshNow);
+        });
+        menu.addSeparator();
 
-    viewMenu->addSeparator();
-    QAction *tableModeAct = viewMenu->addAction(tr("Table view"));
-    tableModeAct->setCheckable(true);
-    tableModeAct->setChecked(!this->m_treeViewMode);
-    connect(tableModeAct, &QAction::triggered, this, [this]() { this->setTreeViewMode(false); });
+        QMenu *priorityMenu = menu.addMenu(tr("Set &Priority"));
+        auto *group = new QActionGroup(priorityMenu);
+        const OS::Process::Win7Priority current = OS::Process::Win7PriorityOf(proc.Priority, proc.Nice);
+        const struct { const char *label; OS::Process::Win7Priority value; } priorities[] =
+        {
+            { QT_TR_NOOP("&Realtime"),    OS::Process::Win7Realtime },
+            { QT_TR_NOOP("&High"),        OS::Process::Win7High },
+            { QT_TR_NOOP("&AboveNormal"), OS::Process::Win7AboveNormal },
+            { QT_TR_NOOP("&Normal"),      OS::Process::Win7Normal },
+            { QT_TR_NOOP("&BelowNormal"), OS::Process::Win7BelowNormal },
+            { QT_TR_NOOP("&Low"),         OS::Process::Win7Low },
+        };
+        for (const auto &p : priorities)
+        {
+            QAction *a = priorityMenu->addAction(tr(p.label));
+            a->setCheckable(true);
+            a->setChecked(p.value == current);
+            group->addAction(a);
+            const OS::Process::Win7Priority value = p.value;
+            connect(a, &QAction::triggered, this, [this, pid, value]()
+            {
+                Win7::ProcessActions::SetPriority(this, pid, value);
+                QTimer::singleShot(300, this, &ProcessesWidget::RefreshNow);
+            });
+        }
+        menu.addAction(tr("Set &Affinity..."), this, [this, pid, name]() { Win7::ProcessActions::SetAffinity(this, pid, name); });
+        menu.addSeparator();
+        menu.addAction(tr("P&roperties"), this, [pid]() { Win7::ProcessActions::Properties(pid); });
+        const QString service = Win7::ProcessActions::ServiceOf(pid);
+        QAction *goToService = menu.addAction(tr("&Go to Service(s)"), this, [this, service]() { emit this->goToServiceRequested(service); });
+        goToService->setEnabled(!service.isEmpty());
 
-    QAction *treeModeAct = viewMenu->addAction(tr("Tree view"));
-    treeModeAct->setCheckable(true);
-    treeModeAct->setChecked(this->m_treeViewMode);
-    connect(treeModeAct, &QAction::triggered, this, [this]() { this->setTreeViewMode(true); });
+        menu.exec(view->viewport()->mapToGlobal(pos));
+    }
 
-    const QList<pid_t> pids = this->selectedPids();
-    const bool hasSelection = !pids.isEmpty();
-    menu.addSeparator();
-    QAction *termAction = menu.addAction(tr("Terminate  (SIGTERM)"));
-    termAction->setEnabled(hasSelection);
-    termAction->setShortcut(QKeySequence::Delete);
-    termAction->setShortcutVisibleInContextMenu(true);
-    connect(termAction, &QAction::triggered, this, &ProcessesWidget::terminateSelectedProcesses);
-
-    QAction *killAction = menu.addAction(tr("Kill  (SIGKILL)"));
-    killAction->setEnabled(hasSelection);
-    killAction->setIcon(style()->standardIcon(QStyle::SP_MessageBoxCritical));
-    connect(killAction, &QAction::triggered, this, &ProcessesWidget::killSelectedProcesses);
-
-    QAction *reniceAction = menu.addAction(tr("Change priority (renice)..."));
-    reniceAction->setEnabled(hasSelection);
-    connect(reniceAction, &QAction::triggered, this, &ProcessesWidget::reniceSelected);
-
-    menu.addSeparator();
-    UIHelper::AddRefreshIntervalContextMenu(&menu, this->m_refreshTimer, this->m_active);
-    UIHelper::AddGlobalContextMenuItems(&menu, this);
-
-    menu.exec(this->m_treeView->viewport()->mapToGlobal(pos));
-
+    this->m_contextMenuTargetIndex = QModelIndex();
     this->m_tableContextMenuOpen = false;
     if (this->m_active && this->m_refreshPending && !CFG->RefreshPaused)
         this->startRefresh();
@@ -980,16 +921,13 @@ void ProcessesWidget::setShowIcons(bool checked)
 // Creates or drops the registry according to the setting and points both models at it.
 void ProcessesWidget::applyIconSetting()
 {
-    if (CFG->ShowProcessIcons && !this->m_appRegistry)
-    {
+    // The registry also fills the Description column, so it stays even when icons are off
+    if (!this->m_appRegistry)
         this->m_appRegistry = new OS::AppRegistry(this);
-    } else if (!CFG->ShowProcessIcons && this->m_appRegistry)
-    {
-        delete this->m_appRegistry;
-        this->m_appRegistry = nullptr;
-    }
     this->m_model->SetAppRegistry(this->m_appRegistry);
     this->m_treeModel->SetAppRegistry(this->m_appRegistry);
+    this->m_model->SetShowIcons(CFG->ShowProcessIcons);
+    this->m_treeModel->SetShowIcons(CFG->ShowProcessIcons);
     // Rows whose data did not change emit no dataChanged, so repaint to add or drop their icons.
     this->ui->tableView->viewport()->update();
     this->m_treeView->viewport()->update();
@@ -1272,4 +1210,149 @@ QString ProcessesWidget::findTerminalExecutable()
     }
 
     return {};
+}
+
+// ── Windows 7 ─────────────────────────────────────────────────────────────────
+
+void ProcessesWidget::setupWin7()
+{
+    // Windows 7 has no search box, toolbar, status line or tree view on this tab
+    this->ui->searchLabel->hide();
+    this->ui->searchEdit->hide();
+    this->ui->runNewTaskButton->hide();
+    this->ui->openTerminalButton->hide();
+    this->ui->statusLabel->hide();
+    this->setTreeViewMode(false);
+    QTableView *tv = this->ui->tableView;
+    tv->setAlternatingRowColors(false);
+    tv->setSelectionMode(QAbstractItemView::SingleSelection);
+    tv->setWordWrap(false);
+    // Tab leaves the list (and Ctrl+Tab changes the tab) as on Windows 7,
+    // instead of moving between cells
+    tv->setTabKeyNavigation(false);
+    tv->horizontalHeader()->setHighlightSections(false);
+    // 17 px rows on Windows 7 with its 16 px font line
+    tv->verticalHeader()->setDefaultSectionSize(tv->fontMetrics().height() + 2);
+    Win7::ShowColumnLines(tv, tv->horizontalHeader());
+    // The hidden search row keeps the height of its spacer: drop it
+    for (int i = 0; i < this->ui->toolbarLayout->count(); ++i)
+        if (QSpacerItem *spacer = this->ui->toolbarLayout->itemAt(i)->spacerItem())
+            spacer->changeSize(0, 0, QSizePolicy::Fixed, QSizePolicy::Fixed);
+    this->ui->toolbarLayout->setSpacing(0);
+    if (QVBoxLayout *vl = qobject_cast<QVBoxLayout *>(this->layout()))
+        Win7::SetPageMargins(vl, this);
+
+    // Bottom row: "Show processes from all users" and End Process. Like a
+    // Windows 7 standard user it starts as a shield button; once used it
+    // becomes the check box an administrator sees.
+    auto *bar = new QHBoxLayout();
+    Win7::SetButtonRowSpacing(bar, this);
+    this->m_allUsersButton = new Win7::ShieldButton(tr("&Show processes from all users"), this);
+    this->m_allUsersCheck = new QCheckBox(tr("&Show processes from all users"), this);
+    this->m_endProcessButton = new QPushButton(tr("&End Process"), this);
+    bar->addWidget(this->m_allUsersButton);
+    bar->addWidget(this->m_allUsersCheck);
+    bar->addStretch(1);
+    bar->addWidget(this->m_endProcessButton);
+    if (QVBoxLayout *vl = qobject_cast<QVBoxLayout *>(this->layout()))
+        vl->addLayout(bar);
+
+    connect(this->m_allUsersButton, &QPushButton::clicked, this, [this]()
+    {
+        this->setShowOtherUsersProcesses(true);
+        this->updateAllUsersControls();
+    });
+    connect(this->m_allUsersCheck, &QCheckBox::toggled, this, [this](bool checked)
+    {
+        if (checked != this->m_proxy->ShowOtherUsersProcs)
+            this->setShowOtherUsersProcesses(checked);
+    });
+    connect(this->m_endProcessButton, &QPushButton::clicked, this, &ProcessesWidget::endSelectedProcess);
+    connect(tv->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this]()
+    {
+        this->m_endProcessButton->setEnabled(!this->selectedPids().isEmpty());
+    });
+    this->m_endProcessButton->setEnabled(false);
+    this->updateAllUsersControls();
+}
+
+void ProcessesWidget::updateAllUsersControls()
+{
+    const bool all = this->m_proxy->ShowOtherUsersProcs;
+    // The check box stays once it has been shown in this session
+    this->m_allUsersCheckMode = this->m_allUsersCheckMode || all;
+    this->m_allUsersButton->setVisible(!this->m_allUsersCheckMode);
+    this->m_allUsersCheck->setVisible(this->m_allUsersCheckMode);
+    const QSignalBlocker blocker(this->m_allUsersCheck);
+    this->m_allUsersCheck->setChecked(all);
+}
+
+void ProcessesWidget::endSelectedProcess()
+{
+    const QList<OS::Process> selected = this->selectedProcesses();
+    if (selected.isEmpty())
+        return;
+    if (Win7::ProcessActions::EndProcess(this, selected.first().PID, selected.first().Name))
+        QTimer::singleShot(500, this, &ProcessesWidget::RefreshNow);
+}
+
+void ProcessesWidget::RefreshNow()
+{
+    // Works while paused too (View > Refresh Now / F5)
+    const bool paused = CFG->RefreshPaused;
+    CFG->RefreshPaused = false;
+    this->startRefresh();
+    CFG->RefreshPaused = paused;
+}
+
+void ProcessesWidget::SetInterval(int ms)
+{
+    this->m_refreshTimer->setInterval(ms);
+}
+
+void ProcessesWidget::SelectColumns()
+{
+    using C = OS::ProcessModel;
+    // Windows 7 entries first, in Windows 7 order, then values only Linux has
+    const QList<Win7::SelectColumnsDialog::Column> columns =
+    {
+        { C::ColPid,            tr("PID (Process Identifier)") },
+        { C::ColUser,           tr("User Name") },
+        { C::ColCpu,            tr("CPU Usage") },
+        { C::ColMemRss,         tr("Memory - Working Set") },
+        { C::ColMemPrivate,     tr("Memory - Private Working Set") },
+        { C::ColPriority,       tr("Base Priority") },
+        { C::ColThreads,        tr("Threads") },
+        { C::ColIoReads,        tr("I/O Read Bytes") },
+        { C::ColIoWrites,       tr("I/O Write Bytes") },
+        { C::ColCmdline,        tr("Command Line") },
+        { C::ColDescription,    tr("Description") },
+        { C::ColState,          tr("State") },
+        { C::ColMemVirt,        tr("Memory - Virtual Size") },
+        { C::ColMemShared,      tr("Memory - Shared") },
+        { C::ColMemText,        tr("Memory - Code Size") },
+        { C::ColMemData,        tr("Memory - Data Size") },
+        { C::ColIoReadsPerSec,  tr("I/O Read Bytes per Second") },
+        { C::ColIoWritesPerSec, tr("I/O Write Bytes per Second") },
+        { C::ColNice,           tr("Nice") },
+    };
+    QHeaderView *hv = this->ui->tableView->horizontalHeader();
+    if (!Win7::SelectColumnsDialog::Run(tr("Select Process Page Columns"),
+                                        tr("Select the columns that will appear on the Process page of the Task Manager."),
+                                        columns, hv, this))
+        return;
+    this->copyTableColumnsToTree();
+    this->updateIOMetricsEnabledState();
+    this->saveTableHeaderState();
+    this->saveTreeHeaderState();
+}
+
+void ProcessesWidget::copyTableColumnsToTree()
+{
+    // TuxManager7 has no tree mode: the table decides which columns show
+    if (!this->m_treeView)
+        return;
+    const QHeaderView *hv = this->ui->tableView->horizontalHeader();
+    for (int col = 0; col < OS::ProcessModel::ColCount; ++col)
+        this->m_treeView->setColumnHidden(col, hv->isSectionHidden(col));
 }

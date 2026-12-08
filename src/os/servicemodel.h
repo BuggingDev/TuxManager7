@@ -30,15 +30,22 @@ namespace OS
         Q_OBJECT
 
         public:
+            //! Windows 7 order: Name, PID, Description, Status, Group;
+            //! the systemd specific columns follow (hidden by default).
             enum Column
             {
                 ColService = 0,
-                ColLoad,
-                ColActive,
-                ColSubState,
+                ColPid,
                 ColDescription,
+                ColActive,
+                ColGroup,
+                ColLoad,
+                ColSubState,
                 ColCount
             };
+
+            //! "Running", "Stopped", ... for a systemd ActiveState.
+            static QString StatusText(const QString &activeState);
 
             explicit ServiceModel(QObject *parent = nullptr);
 

@@ -21,6 +21,7 @@
 #include <QDir>
 #include <QFile>
 #include <QHash>
+#include <QLocale>
 #include <QObject>
 
 #include <pwd.h>
@@ -332,4 +333,70 @@ QList<Process> Process::LoadAll(const LoadOptions &options, Counts *totals)
     }
 
     return list;
+}
+
+// ── Windows 7 formatting ─────────────────────────────────────────────────────
+
+double Process::Win7CpuValue(double cpuPercentOfOneCore)
+{
+    // Linux reports 100 % per core, Windows shares of the whole machine.
+    static const long s_cpus = qMax(1L, sysconf(_SC_NPROCESSORS_ONLN));
+    return cpuPercentOfOneCore / static_cast<double>(s_cpus);
+}
+
+QString Process::Win7Cpu(double cpuPercentOfOneCore)
+{
+    const int value = qBound(0, qRound(Win7CpuValue(cpuPercentOfOneCore)), 100);
+    return QStringLiteral("%1").arg(value, 2, 10, QLatin1Char('0'));
+}
+
+QString Process::Win7Kb(quint64 kb)
+{
+    return QLocale().toString(static_cast<qulonglong>(kb)) + QStringLiteral(" K");
+}
+
+Process::Win7Priority Process::Win7PriorityOf(int priority, int nice)
+{
+    // /proc/<pid>/stat reports a negative priority for real-time tasks
+    if (priority < 0)
+        return Win7Realtime;
+    if (nice <= -15)
+        return Win7Realtime;
+    if (nice <= -8)
+        return Win7High;
+    if (nice < 0)
+        return Win7AboveNormal;
+    if (nice == 0)
+        return Win7Normal;
+    if (nice < 10)
+        return Win7BelowNormal;
+    return Win7Low;
+}
+
+QString Process::Win7PriorityClass(int priority, int nice)
+{
+    switch (Win7PriorityOf(priority, nice))
+    {
+        case Win7Realtime:    return QObject::tr("Realtime");
+        case Win7High:        return QObject::tr("High");
+        case Win7AboveNormal: return QObject::tr("Above Normal");
+        case Win7Normal:      return QObject::tr("Normal");
+        case Win7BelowNormal: return QObject::tr("Below Normal");
+        case Win7Low:         return QObject::tr("Low");
+    }
+    return QObject::tr("Normal");
+}
+
+int Process::Win7NiceFor(Win7Priority priority)
+{
+    switch (priority)
+    {
+        case Win7Realtime:    return -20;
+        case Win7High:        return -10;
+        case Win7AboveNormal: return -5;
+        case Win7Normal:      return 0;
+        case Win7BelowNormal: return 5;
+        case Win7Low:         return 19;
+    }
+    return 0;
 }

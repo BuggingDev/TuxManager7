@@ -35,6 +35,9 @@
 
 #include <functional>
 
+class QCheckBox;
+class QPushButton;
+
 QT_BEGIN_NAMESPACE
 namespace Ui
 {
@@ -57,6 +60,17 @@ class ProcessesWidget : public QWidget
         bool IsActive() const { return this->m_active; }
         void ClearSearchFilter();
         bool SelectProcessByPid(pid_t pid);
+        //! "Go to Process": selects the process, showing other users' if needed.
+        void GoToProcess(pid_t pid);
+        //! View > Refresh Now (also while paused).
+        void RefreshNow();
+        //! View > Select Columns... ("Select Process Page Columns").
+        void SelectColumns();
+        void SetInterval(int ms);
+
+    signals:
+        //! Context menu "Go to Service(s)": the systemd service of a process.
+        void goToServiceRequested(const QString &service);
 
     private slots:
         void onTimerTick();
@@ -88,8 +102,17 @@ class ProcessesWidget : public QWidget
         int                       m_totalTasks { 0 };
         qlonglong                 m_totalThreads { 0 };
         QModelIndex               m_contextMenuTargetIndex;
+        QPushButton              *m_allUsersButton { nullptr };
+        QCheckBox                *m_allUsersCheck { nullptr };
+        QPushButton              *m_endProcessButton { nullptr };
+        bool                      m_allUsersCheckMode { false };
+        pid_t                     m_pendingSelectPid { 0 };
 
         void setupTable();
+        void setupWin7();
+        void showWin7ContextMenu(QAbstractItemView *view, const QPoint &pos);
+        void endSelectedProcess();
+        void updateAllUsersControls();
         void startRefresh();
         void setTreeViewMode(bool enabled);
         void showHeaderContextMenu(QHeaderView *header, int columnCount, const std::function<QString(int)> &titleForColumn, const QPoint &pos);
@@ -97,6 +120,7 @@ class ProcessesWidget : public QWidget
         void saveTreeHeaderState() const;
         void syncProcessColumnVisibility(int column, bool hidden);
         void syncAllProcessColumnVisibility();
+        void copyTableColumnsToTree();
         void updateIOMetricsEnabledState(bool triggerImmediateRefresh = true);
         bool anyIOMetricsColumnVisible() const;
         bool selectProcessInTree(pid_t pid);

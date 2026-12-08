@@ -1,6 +1,7 @@
 /*
  * Tux Manager - Linux system monitor
  * Copyright (C) 2026 Petr Bena <petr@bena.rocks>
+ * Windows 7 edition: Copyright (C) 2026 BuggingDev
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,71 +18,668 @@
  */
 
 #include "mainwindow.h"
-#include "ui_mainwindow.h"
+#include "aboutdialog.h"
 #include "configuration.h"
+#include "metrics.h"
+#include "runtaskdialog.h"
+#include "win7/applicationspage.h"
+#include "win7/kwinwindows.h"
+#include "win7/networkingpage.h"
+#include "win7/performancepage.h"
+#include "win7/selectcolumnsdialog.h"
+#include "win7/userspage.h"
+#include "win7/win7views.h"
+#include "win7/win7widgets.h"
+
+#include <QActionGroup>
+#include <QApplication>
+#include <QDesktopServices>
+#include <QDir>
+#include <QHeaderView>
+#include <QLabel>
+#include <QMenu>
+#include <QMenuBar>
+#include <QSettings>
+#include <QStatusBar>
+#include <QSystemTrayIcon>
+#include <QTabBar>
+#include <QTabWidget>
+#include <QTimer>
+#include <QTreeWidget>
+#include <QUrl>
+#include <QVBoxLayout>
+
+namespace
+{
+    const char HELP_URL[] = "https://github.com/BuggingDev/TuxManager7#readme";
+
+    // View > Update Speed (see docs/windows7.md for the sources)
+    constexpr int SPEED_HIGH_MS = 500;
+    constexpr int SPEED_NORMAL_MS = 1000;
+    constexpr int SPEED_LOW_MS = 4000;
+
+    int countProcesses()
+    {
+        int count = 0;
+        const QStringList entries = QDir(QStringLiteral("/proc")).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QString &e : entries)
+            if (!e.isEmpty() && e.at(0).isDigit())
+                ++count;
+        return count;
+    }
+}
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
-    , ui(new Ui::MainWindow)
     , m_processRefreshService(new OS::ProcessRefreshService(this))
-    , m_processesWidget(new ProcessesWidget(this->m_processRefreshService, this))
-    , m_performanceWidget(new PerformanceWidget(this))
-    , m_usersWidget(new UsersWidget(this->m_processRefreshService, this))
-    , m_servicesWidget(new ServicesWidget(this))
 {
-    this->ui->setupUi(this);
+    this->setWindowTitle(tr("Windows Task Manager"));
+    this->setWindowIcon(QIcon::fromTheme(QStringLiteral("utilities-system-monitor"), QIcon(QStringLiteral(":/tux_manager_256.ico"))));
 
-    if (CFG->IsSuperuser)
-    {
-        // Make user aware of this
-        this->setWindowTitle(this->windowTitle() + tr(" (superuser)"));
-    }
+    // The meters, graphs, status bar and tray icon need CPU and memory all the
+    // time; everything else is sampled only while the Resource Monitor is open.
+    Metrics *metrics = Metrics::Get();
+    metrics->SetSwapSamplingEnabled(false);
+    metrics->SetDiskSamplingEnabled(false);
+    metrics->SetNetworkSamplingEnabled(false);
+    metrics->SetGpuSamplingEnabled(false);
+    metrics->SetActive(true);
 
-    this->ui->processesLayout->addWidget(this->m_processesWidget);
-    this->ui->performanceLayout->addWidget(this->m_performanceWidget);
-    this->ui->usersLayout->addWidget(this->m_usersWidget);
-    this->ui->servicesLayout->addWidget(this->m_servicesWidget);
+    this->m_tabs = new QTabWidget(this);
+    // All six tabs stay visible, as on Windows 7: the window is never
+    // narrower than the tab row
+    this->m_tabs->setUsesScrollButtons(false);
+    this->m_applications = new Win7::ApplicationsPage(this->m_tabs);
+    this->m_applications->SetOwnWindowCaption(this->windowTitle());
+    this->m_processes = new ProcessesWidget(this->m_processRefreshService, this->m_tabs);
+    this->m_services = new ServicesWidget(this->m_tabs, false);
+    this->m_performance = new Win7::PerformancePage(this->m_tabs);
+    this->m_networking = new Win7::NetworkingPage(this->m_tabs);
+    this->m_users = new Win7::UsersPage(this->m_tabs);
+    this->m_tabs->addTab(this->m_applications, tr("Applications"));
+    this->m_tabs->addTab(this->m_processes, tr("Processes"));
+    this->m_tabs->addTab(this->m_services, tr("Services"));
+    this->m_tabs->addTab(this->m_performance, tr("Performance"));
+    this->m_tabs->addTab(this->m_networking, tr("Networking"));
+    this->m_tabs->addTab(this->m_users, tr("Users"));
 
-    // Restore previous window layout
-    if (!CFG->WindowGeometry.isEmpty())
-        this->restoreGeometry(CFG->WindowGeometry);
-    if (!CFG->WindowState.isEmpty())
-        this->restoreState(CFG->WindowState);
-    this->ui->tabWidget->setCurrentIndex(CFG->ActiveTab);
-    this->updateTabActivity(this->ui->tabWidget->currentIndex());
+    // Windows 7: the tab control is 5 px from the window edges
+    auto *central = new QWidget(this);
+    auto *layout = new QVBoxLayout(central);
+    layout->setContentsMargins(5, 6, 5, 5);
+    layout->addWidget(this->m_tabs);
+    this->setCentralWidget(central);
 
-    // Keep ActiveTab in sync as the user switches tabs
-    connect(this->ui->tabWidget, &QTabWidget::currentChanged, this, [this](int index)
+    this->setStatusBar(new Win7::StatusBar(this));
+    this->createMenus();
+    this->createStatusBar();
+    this->createTrayIcon();
+    this->loadSettings();
+
+    connect(this->m_tabs, &QTabWidget::currentChanged, this, [this](int index)
     {
         CFG->ActiveTab = index;
         this->updateTabActivity(index);
+        this->updateMenusForTab(index);
     });
-
-    connect(this->m_usersWidget, &UsersWidget::goToProcessRequested, this, [this](pid_t pid)
+    connect(this->m_applications, &Win7::ApplicationsPage::newTaskRequested, this, &MainWindow::runNewTask);
+    connect(this->m_applications, &Win7::ApplicationsPage::switchedTo, this, [this]()
     {
-        this->ui->tabWidget->setCurrentIndex(0);
-        this->m_processesWidget->ClearSearchFilter();
-        this->m_processesWidget->SelectProcessByPid(pid);
+        if (this->m_minimizeOnUse->isChecked())
+            this->showMinimized();
     });
+    connect(this->m_applications, &Win7::ApplicationsPage::selectionChanged, this, &MainWindow::updateWindowsMenu);
+    connect(this->m_applications, &Win7::ApplicationsPage::viewModeChanged, this, [this](Win7::ApplicationsPage::ViewMode mode)
+    {
+        this->m_largeIcons->setChecked(mode == Win7::ApplicationsPage::LargeIcons);
+        this->m_smallIcons->setChecked(mode == Win7::ApplicationsPage::SmallIcons);
+        this->m_details->setChecked(mode == Win7::ApplicationsPage::Details);
+    });
+    connect(this->m_applications, &Win7::ApplicationsPage::goToProcessRequested, this, &MainWindow::goToProcess);
+    connect(this->m_processes, &ProcessesWidget::goToServiceRequested, this, [this](const QString &service)
+    {
+        this->m_tabs->setCurrentIndex(TabServices);
+        this->m_services->SelectService(service);
+    });
+    connect(this->m_services, &ServicesWidget::servicesWindowRequested, this, &MainWindow::showServicesWindow);
+    connect(this->m_services, &ServicesWidget::goToProcessRequested, this, &MainWindow::goToProcess);
+    connect(this->m_performance, &Win7::PerformancePage::resourceMonitorRequested, this, &MainWindow::showResourceMonitor);
+    connect(metrics, &Metrics::updated, this, &MainWindow::onMetrics);
+
+    // Double-click on the free space hides or brings back menus, tabs and status bar
+    this->m_tabs->installEventFilter(this);
+    this->m_performance->installEventFilter(this);
+    this->m_networking->installEventFilter(this);
+
+    if (!CFG->WindowGeometry.isEmpty())
+    {
+        this->restoreGeometry(CFG->WindowGeometry);
+    } else
+    {
+        // Windows 7 opens with a 396 x 421 px client area; this one is at
+        // least as wide as the six tabs need and keeps that shape
+        const QSize minimum = this->minimumSizeHint();
+        const int width = qMax(Win7::Scaled(this, 396), minimum.width());
+        const int height = qMax(qRound(width * 421.0 / 396.0), minimum.height());
+        this->resize(width, height);
+    }
+    const int tab = qBound(0, CFG->ActiveTab, this->m_tabs->count() - 1);
+    this->m_tabs->setCurrentIndex(tab);
+    this->updateTabActivity(tab);
+    this->updateMenusForTab(tab);
+    this->updateWindowsMenu();
+    this->onMetrics();
 }
 
 MainWindow::~MainWindow()
 {
-    delete this->ui;
+    delete this->m_resourceMonitorWindow;
+    delete this->m_servicesWindow;
+}
+
+// ── Menus ─────────────────────────────────────────────────────────────────────
+
+void MainWindow::createMenus()
+{
+    QMenuBar *bar = this->menuBar();
+
+    QMenu *file = bar->addMenu(tr("&File"));
+    file->addAction(tr("&New Task (Run...)"), this, &MainWindow::runNewTask);
+    file->addSeparator();
+    file->addAction(tr("E&xit Task Manager"), this, &QWidget::close);
+
+    QMenu *options = bar->addMenu(tr("&Options"));
+    this->m_alwaysOnTop = options->addAction(tr("&Always On Top"));
+    this->m_minimizeOnUse = options->addAction(tr("&Minimize On Use"));
+    this->m_hideWhenMinimized = options->addAction(tr("&Hide When Minimized"));
+    this->m_showFullAccountName = options->addAction(tr("Show &Full Account Name"));
+    this->m_tabAlwaysActive = options->addAction(tr("&Tab Always Active"));
+    for (QAction *a : { this->m_alwaysOnTop, this->m_minimizeOnUse, this->m_hideWhenMinimized,
+                        this->m_showFullAccountName, this->m_tabAlwaysActive })
+        a->setCheckable(true);
+    connect(this->m_alwaysOnTop, &QAction::toggled, this, [this](bool on)
+    {
+        if (this->m_trayAlwaysOnTop && this->m_trayAlwaysOnTop->isChecked() != on)
+            this->m_trayAlwaysOnTop->setChecked(on);
+        this->applyAlwaysOnTop();
+    });
+    connect(this->m_showFullAccountName, &QAction::toggled, this->m_users, &Win7::UsersPage::SetFullAccountName);
+    connect(this->m_tabAlwaysActive, &QAction::toggled, this->m_networking, &Win7::NetworkingPage::SetAlwaysActive);
+
+    QMenu *view = bar->addMenu(tr("&View"));
+    QAction *refresh = view->addAction(tr("&Refresh Now"), this, &MainWindow::refreshNow);
+    refresh->setShortcut(QKeySequence(Qt::Key_F5));
+    QMenu *speed = view->addMenu(tr("&Update Speed"));
+    auto *speedGroup = new QActionGroup(this);
+    this->m_speedHigh = speed->addAction(tr("&High"));
+    this->m_speedNormal = speed->addAction(tr("&Normal"));
+    this->m_speedLow = speed->addAction(tr("&Low"));
+    this->m_speedPaused = speed->addAction(tr("&Paused"));
+    for (QAction *a : { this->m_speedHigh, this->m_speedNormal, this->m_speedLow, this->m_speedPaused })
+    {
+        a->setCheckable(true);
+        speedGroup->addAction(a);
+    }
+    connect(this->m_speedHigh, &QAction::triggered, this, [this]() { this->setUpdateSpeed(SPEED_HIGH_MS, false); });
+    connect(this->m_speedNormal, &QAction::triggered, this, [this]() { this->setUpdateSpeed(SPEED_NORMAL_MS, false); });
+    connect(this->m_speedLow, &QAction::triggered, this, [this]() { this->setUpdateSpeed(SPEED_LOW_MS, false); });
+    connect(this->m_speedPaused, &QAction::triggered, this, [this]() { this->setUpdateSpeed(CFG->RefreshRateMs, true); });
+
+    this->m_viewSeparator = view->addSeparator();
+    auto *iconGroup = new QActionGroup(this);
+    this->m_largeIcons = view->addAction(tr("Lar&ge Icons"));
+    this->m_smallIcons = view->addAction(tr("S&mall Icons"));
+    this->m_details = view->addAction(tr("&Details"));
+    for (QAction *a : { this->m_largeIcons, this->m_smallIcons, this->m_details })
+    {
+        a->setCheckable(true);
+        iconGroup->addAction(a);
+    }
+    connect(this->m_largeIcons, &QAction::triggered, this, [this]() { this->m_applications->SetViewMode(Win7::ApplicationsPage::LargeIcons); });
+    connect(this->m_smallIcons, &QAction::triggered, this, [this]() { this->m_applications->SetViewMode(Win7::ApplicationsPage::SmallIcons); });
+    connect(this->m_details, &QAction::triggered, this, [this]() { this->m_applications->SetViewMode(Win7::ApplicationsPage::Details); });
+
+    this->m_selectColumns = view->addAction(tr("&Select Columns..."), this, &MainWindow::selectColumns);
+
+    QMenu *cpuHistory = view->addMenu(tr("&CPU History"));
+    this->m_cpuHistoryMenu = cpuHistory->menuAction();
+    auto *cpuGroup = new QActionGroup(this);
+    this->m_oneGraphAll = cpuHistory->addAction(tr("&One Graph, All CPUs"));
+    this->m_oneGraphPerCpu = cpuHistory->addAction(tr("One Graph &Per CPU"));
+    for (QAction *a : { this->m_oneGraphAll, this->m_oneGraphPerCpu })
+    {
+        a->setCheckable(true);
+        cpuGroup->addAction(a);
+    }
+    connect(this->m_oneGraphAll, &QAction::triggered, this, [this]() { this->m_performance->SetOneGraphPerCpu(false); });
+    connect(this->m_oneGraphPerCpu, &QAction::triggered, this, [this]() { this->m_performance->SetOneGraphPerCpu(true); });
+    this->m_showKernelTimes = view->addAction(tr("&Show Kernel Times"));
+    this->m_showKernelTimes->setCheckable(true);
+    connect(this->m_showKernelTimes, &QAction::toggled, this->m_performance, &Win7::PerformancePage::SetShowKernelTimes);
+
+    QMenu *adapterHistory = view->addMenu(tr("Network Adapter &History"));
+    this->m_adapterHistoryMenu = adapterHistory->menuAction();
+    this->m_bytesSent = adapterHistory->addAction(tr("Bytes &Sent"));
+    this->m_bytesReceived = adapterHistory->addAction(tr("Bytes &Received"));
+    this->m_bytesTotal = adapterHistory->addAction(tr("Bytes &Total"));
+    for (QAction *a : { this->m_bytesSent, this->m_bytesReceived, this->m_bytesTotal })
+    {
+        a->setCheckable(true);
+        connect(a, &QAction::toggled, this, [this]()
+        {
+            this->m_networking->SetHistory(this->m_bytesSent->isChecked(), this->m_bytesReceived->isChecked(),
+                                           this->m_bytesTotal->isChecked());
+        });
+    }
+
+    // Only on the Applications tab, as in Windows
+    this->m_windowsMenu = bar->addMenu(tr("&Windows"));
+    this->m_windowsActions = {
+        this->m_windowsMenu->addAction(tr("Tile &Horizontally"), this->m_applications, &Win7::ApplicationsPage::TileHorizontally),
+        this->m_windowsMenu->addAction(tr("Tile &Vertically"), this->m_applications, &Win7::ApplicationsPage::TileVertically),
+        this->m_windowsMenu->addAction(tr("&Minimize"), this->m_applications, &Win7::ApplicationsPage::Minimize),
+        this->m_windowsMenu->addAction(tr("Ma&ximize"), this->m_applications, &Win7::ApplicationsPage::Maximize),
+        this->m_windowsMenu->addAction(tr("&Cascade"), this->m_applications, &Win7::ApplicationsPage::Cascade),
+        this->m_windowsMenu->addAction(tr("&Bring To Front"), this->m_applications, &Win7::ApplicationsPage::BringToFront),
+    };
+
+    QMenu *help = bar->addMenu(tr("&Help"));
+    help->addAction(tr("Task Manager &Help Topics"), this, []() { QDesktopServices::openUrl(QUrl(QString::fromLatin1(HELP_URL))); });
+    help->addSeparator();
+    help->addAction(tr("&About Task Manager"), this, [this]() { AboutDialog(this).exec(); });
+}
+
+void MainWindow::updateMenusForTab(int index)
+{
+    const bool apps = index == TabApplications;
+    const bool processes = index == TabProcesses;
+    const bool performance = index == TabPerformance;
+    const bool networking = index == TabNetworking;
+    const bool users = index == TabUsers;
+
+    this->m_windowsMenu->menuAction()->setVisible(apps);
+    this->m_showFullAccountName->setVisible(users);
+    this->m_tabAlwaysActive->setVisible(networking);
+    this->m_largeIcons->setVisible(apps);
+    this->m_smallIcons->setVisible(apps);
+    this->m_details->setVisible(apps);
+    this->m_selectColumns->setVisible(processes || networking || users);
+    this->m_cpuHistoryMenu->setVisible(performance);
+    this->m_showKernelTimes->setVisible(performance);
+    this->m_adapterHistoryMenu->setVisible(networking);
+    this->m_viewSeparator->setVisible(index != TabServices);
+}
+
+void MainWindow::updateWindowsMenu()
+{
+    const int selected = this->m_applications->SelectedCount();
+    for (int i = 0; i < this->m_windowsActions.size(); ++i)
+    {
+        // Tile and Cascade need two windows; the rest one
+        const bool arrange = i == 0 || i == 1 || i == 4;
+        this->m_windowsActions.at(i)->setEnabled(arrange ? selected >= 2 : selected >= 1);
+    }
+}
+
+void MainWindow::selectColumns()
+{
+    const int index = this->m_tabs->currentIndex();
+    if (index == TabProcesses)
+    {
+        this->m_processes->SelectColumns();
+        return;
+    }
+    QHeaderView *header = nullptr;
+    QList<Win7::SelectColumnsDialog::Column> columns;
+    if (index == TabNetworking)
+    {
+        header = this->m_networking->Header();
+    } else if (index == TabUsers)
+    {
+        header = this->m_users->List()->header();
+    }
+    if (!header || !header->model())
+        return;
+    // Every column but the first (the name always stays)
+    for (int section = 1; section < header->count(); ++section)
+        columns.append({ section, header->model()->headerData(section, Qt::Horizontal).toString() });
+    Win7::SelectColumnsDialog::Run(tr("Select Columns"), tr("Select the columns that will appear in the table."), columns, header, this);
+}
+
+// ── Status bar and notification area ──────────────────────────────────────────
+
+void MainWindow::createStatusBar()
+{
+    // Windows 7: panes of 103 and 130 px, the last takes the rest
+    QStatusBar *bar = this->statusBar();
+    this->m_statusProcesses = new QLabel(this);
+    this->m_statusCpu = new QLabel(this);
+    this->m_statusMemory = new QLabel(this);
+    for (QLabel *label : { this->m_statusProcesses, this->m_statusCpu, this->m_statusMemory })
+    {
+        label->setFrameShape(QFrame::NoFrame);
+        label->setContentsMargins(Win7::Scaled(this, 2), 0, Win7::Scaled(this, 2), 0);
+    }
+    this->m_statusProcesses->setFixedWidth(Win7::Scaled(this, 103));
+    this->m_statusCpu->setFixedWidth(Win7::Scaled(this, 130));
+    bar->addWidget(this->m_statusProcesses);
+    bar->addWidget(Win7::StatusBar::CreateSeparator(this));
+    bar->addWidget(this->m_statusCpu);
+    bar->addWidget(Win7::StatusBar::CreateSeparator(this));
+    bar->addWidget(this->m_statusMemory, 1);
+}
+
+void MainWindow::createTrayIcon()
+{
+    if (!QSystemTrayIcon::isSystemTrayAvailable())
+        return;
+    this->m_tray = new QSystemTrayIcon(Win7::CpuTrayIcon(0.0), this);
+    auto *menu = new QMenu(this);
+    menu->addAction(tr("&Restore"), this, &MainWindow::restoreFromTray);
+    menu->addAction(tr("&Close"), this, &QWidget::close);
+    menu->addSeparator();
+    this->m_trayAlwaysOnTop = menu->addAction(tr("&Always On Top"));
+    this->m_trayAlwaysOnTop->setCheckable(true);
+    connect(this->m_trayAlwaysOnTop, &QAction::toggled, this, [this](bool on)
+    {
+        if (this->m_alwaysOnTop->isChecked() != on)
+            this->m_alwaysOnTop->setChecked(on);
+    });
+    this->m_tray->setContextMenu(menu);
+    connect(this->m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason)
+    {
+        if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
+            this->restoreFromTray();
+    });
+    this->m_tray->show();
+}
+
+void MainWindow::onMetrics()
+{
+    CPU *cpu = Metrics::GetCPU();
+    Memory *memory = Metrics::GetMemory();
+    const int cpuPercent = qBound(0, qRound(cpu->CpuPercent()), 100);
+    const qint64 total = memory->MemTotalKb();
+    const qint64 used = qMax<qint64>(0, total - memory->MemAvailKb());
+    const int memoryPercent = total > 0 ? qRound(100.0 * double(used) / double(total)) : 0;
+
+    this->m_statusProcesses->setText(tr("Processes: %1").arg(countProcesses()));
+    this->m_statusCpu->setText(tr("CPU Usage: %1%").arg(cpuPercent));
+    this->m_statusMemory->setText(tr("Physical Memory: %1%").arg(memoryPercent));
+    if (this->m_tray)
+    {
+        this->m_tray->setIcon(Win7::CpuTrayIcon(cpuPercent / 100.0));
+        this->m_tray->setToolTip(tr("CPU Usage: %1%").arg(cpuPercent));
+    }
+    this->m_performance->OnSample();
+}
+
+// ── Tabs and refresh ──────────────────────────────────────────────────────────
+
+void MainWindow::updateTabActivity(int index)
+{
+    this->m_applications->SetActive(index == TabApplications);
+    this->m_processes->SetActive(index == TabProcesses);
+    this->m_services->SetActive(index == TabServices);
+    this->m_performance->SetActive(index == TabPerformance);
+    this->m_networking->SetActive(index == TabNetworking);
+    this->m_users->SetActive(index == TabUsers);
+}
+
+void MainWindow::setUpdateSpeed(int ms, bool paused)
+{
+    CFG->RefreshPaused = paused;
+    if (paused)
+        return;
+    CFG->RefreshRateMs = ms;
+    Metrics::Get()->SetInterval(ms);
+    this->m_processes->SetInterval(ms);
+    this->m_services->SetInterval(ms);
+    this->m_applications->SetInterval(ms);
+    this->m_networking->SetInterval(ms);
+    this->m_users->SetInterval(ms);
+}
+
+void MainWindow::refreshNow()
+{
+    // Works while paused too, as F5 does on Windows
+    const bool paused = CFG->RefreshPaused;
+    CFG->RefreshPaused = false;
+    Metrics::Get()->SetActive(false);
+    Metrics::Get()->SetActive(true);
+    CFG->RefreshPaused = paused;
+    switch (this->m_tabs->currentIndex())
+    {
+        case TabApplications: this->m_applications->RefreshNow(); break;
+        case TabProcesses:    this->m_processes->RefreshNow(); break;
+        case TabServices:     this->m_services->RefreshNow(); break;
+        case TabNetworking:   this->m_networking->RefreshNow(); break;
+        case TabUsers:        this->m_users->RefreshNow(); break;
+        default: break;
+    }
+}
+
+void MainWindow::goToProcess(pid_t pid)
+{
+    this->m_tabs->setCurrentIndex(TabProcesses);
+    this->m_processes->GoToProcess(pid);
+    this->raise();
+    this->activateWindow();
+}
+
+void MainWindow::runNewTask()
+{
+    RunTaskDialog dialog(this);
+    dialog.setWindowTitle(tr("Create New Task"));
+    dialog.exec();
+}
+
+// ── Options ───────────────────────────────────────────────────────────────────
+
+void MainWindow::applyAlwaysOnTop()
+{
+    const bool on = this->m_alwaysOnTop->isChecked();
+    if (Win7::KWinWindows::Available())
+    {
+        // Plasma (Wayland or X11): KWin keeps the window above
+        Win7::KWinWindows::SetKeepAbove(QCoreApplication::applicationPid(), this->windowTitle(), on);
+        return;
+    }
+    if (this->testAttribute(Qt::WA_WState_Created) && this->windowFlags().testFlag(Qt::WindowStaysOnTopHint) == on)
+        return;
+    const bool visible = this->isVisible();
+    this->setWindowFlag(Qt::WindowStaysOnTopHint, on);
+    if (visible)
+        this->show();
+}
+
+void MainWindow::restoreFromTray()
+{
+    this->showNormal();
+    this->raise();
+    this->activateWindow();
+    // A window shown again is a new window for KWin
+    QTimer::singleShot(400, this, &MainWindow::applyAlwaysOnTop);
+}
+
+void MainWindow::changeEvent(QEvent *event)
+{
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange && this->isMinimized()
+        && this->m_hideWhenMinimized->isChecked() && this->m_tray)
+        QTimer::singleShot(0, this, &QWidget::hide);
+}
+
+void MainWindow::showEvent(QShowEvent *event)
+{
+    QMainWindow::showEvent(event);
+    if (this->m_firstShow)
+    {
+        this->m_firstShow = false;
+        QTimer::singleShot(400, this, &MainWindow::applyAlwaysOnTop);
+    }
+}
+
+void MainWindow::setCompactMode(bool compact)
+{
+    this->m_compact = compact;
+    this->menuBar()->setVisible(!compact);
+    this->m_tabs->tabBar()->setVisible(!compact);
+    this->statusBar()->setVisible(!compact);
+    if (QLayout *layout = this->centralWidget()->layout())
+        layout->setContentsMargins(compact ? QMargins(0, 0, 0, 0) : QMargins(6, 6, 6, 4));
+}
+
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::MouseButtonDblClick
+        && (watched == this->m_tabs || watched == this->m_performance || watched == this->m_networking))
+    {
+        this->setCompactMode(!this->m_compact);
+        return true;
+    }
+    if (watched == this->m_resourceMonitorWindow && event->type() == QEvent::Close)
+    {
+        this->m_resourceMonitor->SetActive(false);
+        Metrics *metrics = Metrics::Get();
+        metrics->SetSwapSamplingEnabled(false);
+        metrics->SetDiskSamplingEnabled(false);
+        metrics->SetNetworkSamplingEnabled(false);
+        metrics->SetGpuSamplingEnabled(false);
+        metrics->SetActive(true);   // the Resource Monitor stops sampling when it closes
+    }
+    if (watched == this->m_servicesWindow && event->type() == QEvent::Close)
+    {
+        if (auto *services = this->m_servicesWindow->findChild<ServicesWidget *>())
+            services->SetActive(false);
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+// ── Extra windows ─────────────────────────────────────────────────────────────
+
+void MainWindow::showResourceMonitor()
+{
+    if (!this->m_resourceMonitorWindow)
+    {
+        this->m_resourceMonitorWindow = new QWidget(nullptr, Qt::Window);
+        this->m_resourceMonitorWindow->setWindowTitle(tr("Resource Monitor"));
+        this->m_resourceMonitorWindow->setWindowIcon(this->windowIcon());
+        auto *layout = new QVBoxLayout(this->m_resourceMonitorWindow);
+        layout->setContentsMargins(0, 0, 0, 0);
+        this->m_resourceMonitor = new PerformanceWidget(this->m_resourceMonitorWindow);
+        layout->addWidget(this->m_resourceMonitor);
+        this->m_resourceMonitorWindow->resize(960, 640);
+        this->m_resourceMonitorWindow->installEventFilter(this);
+    }
+    Metrics *metrics = Metrics::Get();
+    metrics->SetSwapSamplingEnabled(true);
+    metrics->SetDiskSamplingEnabled(true);
+    metrics->SetNetworkSamplingEnabled(true);
+    metrics->SetGpuSamplingEnabled(true);
+    this->m_resourceMonitor->SetActive(true);
+    this->m_resourceMonitorWindow->show();
+    this->m_resourceMonitorWindow->raise();
+    this->m_resourceMonitorWindow->activateWindow();
+}
+
+void MainWindow::showServicesWindow()
+{
+    if (!this->m_servicesWindow)
+    {
+        this->m_servicesWindow = new QWidget(nullptr, Qt::Window);
+        this->m_servicesWindow->setWindowTitle(tr("Services"));
+        this->m_servicesWindow->setWindowIcon(QIcon::fromTheme(QStringLiteral("preferences-system-services"), this->windowIcon()));
+        auto *layout = new QVBoxLayout(this->m_servicesWindow);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto *services = new ServicesWidget(this->m_servicesWindow, true);
+        layout->addWidget(services);
+        connect(services, &ServicesWidget::goToProcessRequested, this, &MainWindow::goToProcess);
+        this->m_servicesWindow->resize(860, 560);
+        this->m_servicesWindow->installEventFilter(this);
+    }
+    if (auto *services = this->m_servicesWindow->findChild<ServicesWidget *>())
+        services->SetActive(true);
+    this->m_servicesWindow->show();
+    this->m_servicesWindow->raise();
+    this->m_servicesWindow->activateWindow();
+}
+
+// ── Settings ──────────────────────────────────────────────────────────────────
+
+void MainWindow::loadSettings()
+{
+    QSettings s;
+    s.beginGroup(QStringLiteral("Win7"));
+    // Windows 7 defaults: Always On Top and Minimize On Use on, Hide When Minimized off
+    this->m_alwaysOnTop->setChecked(s.value(QStringLiteral("AlwaysOnTop"), true).toBool());
+    this->m_minimizeOnUse->setChecked(s.value(QStringLiteral("MinimizeOnUse"), true).toBool());
+    this->m_hideWhenMinimized->setChecked(s.value(QStringLiteral("HideWhenMinimized"), false).toBool());
+    this->m_showFullAccountName->setChecked(s.value(QStringLiteral("ShowFullAccountName"), false).toBool());
+    this->m_tabAlwaysActive->setChecked(s.value(QStringLiteral("NetworkTabAlwaysActive"), false).toBool());
+    // Network Adapter History: Bytes Total only by default
+    this->m_bytesSent->setChecked(s.value(QStringLiteral("NetworkBytesSent"), false).toBool());
+    this->m_bytesReceived->setChecked(s.value(QStringLiteral("NetworkBytesReceived"), false).toBool());
+    this->m_bytesTotal->setChecked(s.value(QStringLiteral("NetworkBytesTotal"), true).toBool());
+    this->m_networking->SetHistory(this->m_bytesSent->isChecked(), this->m_bytesReceived->isChecked(), this->m_bytesTotal->isChecked());
+    const bool perCpu = s.value(QStringLiteral("CpuOneGraphPerCpu"), true).toBool();
+    this->m_oneGraphPerCpu->setChecked(perCpu);
+    this->m_oneGraphAll->setChecked(!perCpu);
+    this->m_performance->SetOneGraphPerCpu(perCpu);
+    this->m_showKernelTimes->setChecked(s.value(QStringLiteral("ShowKernelTimes"), false).toBool());
+    const int mode = s.value(QStringLiteral("ApplicationsView"), int(Win7::ApplicationsPage::Details)).toInt();
+    this->m_applications->SetViewMode(static_cast<Win7::ApplicationsPage::ViewMode>(qBound(0, mode, 2)));
+    this->m_networking->RestoreHeaderState(s.value(QStringLiteral("NetworkingHeader")).toByteArray());
+    this->m_users->RestoreHeaderState(s.value(QStringLiteral("UsersHeader")).toByteArray());
+    s.endGroup();
+    if (this->m_trayAlwaysOnTop)
+        this->m_trayAlwaysOnTop->setChecked(this->m_alwaysOnTop->isChecked());
+
+    const int ms = CFG->RefreshRateMs;
+    this->m_speedHigh->setChecked(!CFG->RefreshPaused && ms == SPEED_HIGH_MS);
+    this->m_speedLow->setChecked(!CFG->RefreshPaused && ms == SPEED_LOW_MS);
+    this->m_speedPaused->setChecked(CFG->RefreshPaused);
+    if (!CFG->RefreshPaused && ms != SPEED_HIGH_MS && ms != SPEED_LOW_MS)
+    {
+        this->m_speedNormal->setChecked(true);
+        this->setUpdateSpeed(SPEED_NORMAL_MS, false);
+    } else
+    {
+        this->setUpdateSpeed(ms, CFG->RefreshPaused);
+    }
+}
+
+void MainWindow::saveSettings() const
+{
+    QSettings s;
+    s.beginGroup(QStringLiteral("Win7"));
+    s.setValue(QStringLiteral("AlwaysOnTop"), this->m_alwaysOnTop->isChecked());
+    s.setValue(QStringLiteral("MinimizeOnUse"), this->m_minimizeOnUse->isChecked());
+    s.setValue(QStringLiteral("HideWhenMinimized"), this->m_hideWhenMinimized->isChecked());
+    s.setValue(QStringLiteral("ShowFullAccountName"), this->m_showFullAccountName->isChecked());
+    s.setValue(QStringLiteral("NetworkTabAlwaysActive"), this->m_tabAlwaysActive->isChecked());
+    s.setValue(QStringLiteral("NetworkBytesSent"), this->m_bytesSent->isChecked());
+    s.setValue(QStringLiteral("NetworkBytesReceived"), this->m_bytesReceived->isChecked());
+    s.setValue(QStringLiteral("NetworkBytesTotal"), this->m_bytesTotal->isChecked());
+    s.setValue(QStringLiteral("CpuOneGraphPerCpu"), this->m_oneGraphPerCpu->isChecked());
+    s.setValue(QStringLiteral("ShowKernelTimes"), this->m_showKernelTimes->isChecked());
+    s.setValue(QStringLiteral("ApplicationsView"), int(this->m_applications->GetViewMode()));
+    s.setValue(QStringLiteral("NetworkingHeader"), this->m_networking->SaveHeaderState());
+    s.setValue(QStringLiteral("UsersHeader"), this->m_users->SaveHeaderState());
+    s.endGroup();
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    this->saveSettings();
     CFG->WindowGeometry = this->saveGeometry();
     CFG->WindowState    = this->saveState();
     CFG->Save();
+    if (this->m_resourceMonitorWindow)
+        this->m_resourceMonitorWindow->close();
+    if (this->m_servicesWindow)
+        this->m_servicesWindow->close();
+    if (this->m_tray)
+        this->m_tray->hide();
     QMainWindow::closeEvent(event);
-}
-
-void MainWindow::updateTabActivity(int index)
-{
-    // Tabs: 0=Processes, 1=Performance, 2=Users, 3=Services
-    this->m_processesWidget->SetActive(index == 0);
-    this->m_performanceWidget->SetActive(index == 1);
-    this->m_usersWidget->SetActive(index == 2);
-    this->m_servicesWidget->SetActive(index == 3);
+    QApplication::quit();
 }

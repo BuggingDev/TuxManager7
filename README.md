@@ -1,90 +1,76 @@
-# Tux Manager
+# TuxManager7
 
-A Linux Task Manager alternative built with Qt6, inspired by the Windows Task Manager but designed to go further - providing deep visibility into system processes, performance metrics, users, and services.
+The Windows 7 Task Manager for Linux. TuxManager7 is a fork of
+[Tux Manager](https://github.com/benapetr/TuxManager) by Petr Bena that copies
+the Windows 7 Task Manager: the same six tabs, menus, columns, buttons,
+dialogs, green graphs and status bar, on real Linux data.
 
-[Open full-size screenshots](screenshots/screenshots.md)
+It was made for [Win7Nux](https://github.com/BuggingDev/Win7Nux), a Windows 7
+desktop for KDE Plasma, and works on any Qt 6 desktop. On KDE Plasma it also
+lists, switches, tiles and keeps windows on top through KWin.
 
-## Screenshots (Dark Theme)
+Every text, default and measurement it copies has a source:
+[docs/windows7.md](docs/windows7.md).
 
-| CPU | Memory | GPU |
+## Screenshots
+
+These are screenshots of TuxManager7 on Win7Nux.
+
+| Applications | Processes | Services |
 | --- | --- | --- |
-| <img src="screenshots/cpu.png" alt="CPU view" width="280"> | <img src="screenshots/readme.png" alt="Memory view" width="280"> | <img src="screenshots/gpu.png" alt="GPU view" width="280"> |
+| <img src="screenshots/win7/applications.png" alt="Applications tab" width="270"> | <img src="screenshots/win7/processes.png" alt="Processes tab" width="270"> | <img src="screenshots/win7/services.png" alt="Services tab" width="270"> |
+| **Performance** | **Networking** | **Users** |
+| <img src="screenshots/win7/performance.png" alt="Performance tab" width="270"> | <img src="screenshots/win7/networking.png" alt="Networking tab" width="270"> | <img src="screenshots/win7/users.png" alt="Users tab" width="270"> |
 
-## Screenshots (Light Theme)
+## What it does
 
-| CPU | Memory |
-| --- | --- |
-| <img src="screenshots/ubuntu/cpu.png" alt="CPU view" width="420"> | <img src="screenshots/ubuntu/mem.png" alt="Memory view" width="420"> |
-| Disk | Swap |
-| <img src="screenshots/ubuntu/disk.png" alt="Disk view" width="420"> | <img src="screenshots/ubuntu/swap.png" alt="Swap view" width="420"> |
-| Processes | Process tree |
-| <img src="screenshots/ubuntu/process.png" alt="Processes view" width="420"> | <img src="screenshots/ubuntu/process_tree.png" alt="Process tree view" width="420"> |
-| Users | Services |
-| <img src="screenshots/ubuntu/user.png" alt="Users view" width="420"> | <img src="screenshots/ubuntu/systemctl.png" alt="Services view" width="420"> |
+- **Applications:** the open windows, with End Task, Switch To and New Task...
+  and the Windows menu (tile, cascade, minimize, maximize, bring to front).
+  Go To Process jumps to the window's process. Needs KWin (KDE Plasma 6).
+- **Processes:** Image Name, User Name, CPU, Memory (Private Working Set) and
+  Description, Select Columns..., End Process, End Process Tree, Set Priority,
+  Set Affinity..., Open File Location, Properties and Go to Service(s).
+- **Services:** the systemd services, with Go to Process; Services... opens
+  the full service list.
+- **Performance:** CPU and memory meters and history graphs, one graph per
+  CPU, kernel times, and the Physical Memory, Kernel Memory and System
+  figures. Resource Monitor... opens the full Tux Manager performance view
+  (disks, network, GPU, swap).
+- **Networking:** a graph and a row per network adapter.
+- **Users:** the logged-in users and their sessions.
+- **Options:** Always On Top, Minimize On Use, Hide When Minimized, and Update
+  Speed High, Normal, Low or Paused. Ctrl+Shift+Esc opens it on Win7Nux.
 
 ## Installing
 
-### Debian / Ubuntu / Fedora / EL derivatives (Rocky/Alma/OL)
-Use prebuilt packages that can be downloaded from [releases](https://github.com/benapetr/TuxManager/releases)
+[Win7Nux](https://github.com/BuggingDev/Win7Nux) builds and installs it.
 
-### Arch Linux
-Install from the official repositories:
-```bash
-sudo pacman -S tuxmanager
-```
-
-### Nixpkgs
-The package is available as `tux-manager` in the unstable channels and will be available in the `nixos-26.11` stable channel and later.
-
-### Nix flake
-Add the following to your `flake.nix`:
-```nix
-inputs.tuxManager.url = "github:benapetr/TuxManager/";
-inputs.tuxManager.inputs.nixpkgs.follows = "nixpkgs"; # optional, deduplicates dependencies
-```
-You can then access the package at: `inputs.tuxManager.packages.${pkgs.stdenv.hostPlatform.system}.default`
-
-### Others
-You can use an AppImage that can be downloaded from [releases](https://github.com/benapetr/TuxManager/releases) or just [build it](#building) yourself.
-
-## Building
-
-### qmake
+To build it yourself you need Qt 6 (base and tools) and a C++17 compiler:
 
 ```bash
-# cd to root of the repo and then:
+# Arch Linux / CachyOS
+sudo pacman -S --needed base-devel qt6-base qt6-tools
+git clone https://github.com/BuggingDev/TuxManager7.git
+cd TuxManager7
 mkdir build && cd build
 qmake6 ../src
-make -j$(nproc)
-./tux-manager
+make -j"$(nproc)"
+./taskmgr
 ```
 
-## Translating
+The program is called `taskmgr`. Its settings are kept in
+`~/.config/TuxManager7`, apart from those of Tux Manager. The `packaging`,
+`debian` and Nix files are Tux Manager's and have not been changed for
+TuxManager7.
 
-To test a different UI locale without changing the system settings, override
-the process locale when launching the application:
+## Credits
 
-```bash
-LC_ALL=zh_CN.UTF-8 ./tux-manager  # Simplified Chinese
-LC_ALL=cs_CZ.UTF-8 ./tux-manager  # Czech
-LC_ALL=pt_BR.UTF-8 ./tux-manager  # Brazilian Portuguese
-LC_ALL=C ./tux-manager            # Built-in English
-```
-
-The requested locale may need to be generated or installed on the host system.
-
-**Important note regarding AI-assisted translations:** Please do NOT submit translations generated "blindly" by AI without review by a native speaker of the language.
-
-## Core philosophy and goals of this project
-
-* KISS - keep it simple stupid
-* Lean and clean codebase, minimal system footprint (low RAM and CPU usage)
-* Stability and reliability, easy debugging
-* No overengineered or unnecessary extra features
-* Simple packaging flow - for each packaging tool, there should be a script or 1 line command
-* Minimal dependencies on 3rd party libs besides Qt so that building anywhere should be trivial
-* Keep everything well documented
+TuxManager7 is based on [Tux Manager](https://github.com/benapetr/TuxManager)
+by Petr Bena and its contributors, who wrote everything that reads the system:
+processes, services, users, CPU, memory, disks, network and GPU. Please report
+problems with the Windows 7 look here, and problems of Tux Manager itself
+upstream.
 
 ## License
 
-GPL-3.0-or-later
+GPL-3.0-or-later, the same as Tux Manager. See [LICENSE](LICENSE).

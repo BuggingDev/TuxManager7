@@ -81,7 +81,13 @@ namespace OS
             QHash<QString, QString>               m_byExec;    ///< Canonical exec path to desktop id; empty id marks an ambiguous binary
             QHash<QString, QString>               m_byExecBasename;
             QHash<QString, QString>               m_bySnap;    ///< Snap package name to desktop id
-            QHash<Process::Identity, QString>     m_resolved;  ///< Own-match result per process, empty string when nothing matched
+            //! What a process resolved to: icon and application name (both empty when nothing matched)
+            struct Resolution
+            {
+                QString Icon;
+                QString Name;
+            };
+            QHash<Process::Identity, Resolution>  m_resolved;  ///< Own-match result per process
             QHash<QString, QIcon>                 m_icons;
             std::vector<decltype(qHash(QString()))> m_themeIconNames; ///< Sorted hashes of every icon name reachable in the current icon theme chain
             bool                                  m_themeIndexComplete { false }; ///< False when a theme exists only as a Qt resource and was not indexed
@@ -101,7 +107,8 @@ namespace OS
             bool themeHasIcon(const QString &name) const;
             bool parseDesktopFile(const QString &path, DesktopEntry &out) const;
             QString resolveExec(const QString &exec) const;
-            QString resolveOwn(const Process &proc) const;
+            Resolution resolveOwn(const Process &proc) const;
+            Resolution fromEntry(const QString &desktopId) const;
             static QString unescapeUnitName(const QString &name);
     };
 }

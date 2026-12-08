@@ -70,7 +70,10 @@ int main(int argc, char *argv[])
     a.setOrganizationName(TUX_MANAGER_PRODUCT_NAME);
     a.setApplicationName(TUX_MANAGER_PRODUCT_NAME);
     a.setApplicationVersion(TUX_MANAGER_VERSION_STRING);
-    a.setWindowIcon(QIcon(":/tux_manager_256.ico"));
+    // The Windows 7 Task Manager icon from the icon theme (Windows 7 Aero in Win7Nux)
+    a.setWindowIcon(QIcon::fromTheme(QStringLiteral("utilities-system-monitor"), QIcon(":/tux_manager_256.ico")));
+    // Matches taskmgr.desktop, so the taskbar shows the right icon on Wayland
+    QGuiApplication::setDesktopFileName(QStringLiteral("taskmgr"));
 
     // ── Command-line parsing (remaining options) ──────────────────────────────
     QCommandLineParser parser;

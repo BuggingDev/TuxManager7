@@ -1,6 +1,7 @@
 /*
  * Tux Manager - Linux system monitor
  * Copyright (C) 2026 Petr Bena <petr@bena.rocks>
+ * Windows 7 edition: Copyright (C) 2026 BuggingDev
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -24,36 +25,109 @@
 #include "os/processrefreshservice.h"
 #include "processeswidget.h"
 #include "performancewidget.h"
-#include "userswidget.h"
 #include "serviceswidget.h"
 
-QT_BEGIN_NAMESPACE
-namespace Ui
-{
-    class MainWindow;
-}
-QT_END_NAMESPACE
+class QAction;
+class QActionGroup;
+class QLabel;
+class QMenu;
+class QSystemTrayIcon;
+class QTabWidget;
 
+namespace Win7
+{
+    class ApplicationsPage;
+    class NetworkingPage;
+    class PerformancePage;
+    class UsersPage;
+}
+
+//! "Windows Task Manager": the six Windows 7 tabs, the menus that change
+//! with the tab, the three pane status bar and the notification area meter.
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
 
     public:
+        enum Tab { TabApplications = 0, TabProcesses, TabServices, TabPerformance, TabNetworking, TabUsers };
+
         MainWindow(QWidget *parent = nullptr);
         ~MainWindow();
 
     protected:
         void closeEvent(QCloseEvent *event) override;
+        void changeEvent(QEvent *event) override;
+        void showEvent(QShowEvent *event) override;
+        bool eventFilter(QObject *watched, QEvent *event) override;
 
     private:
+        void createMenus();
+        void createStatusBar();
+        void createTrayIcon();
+        void loadSettings();
+        void saveSettings() const;
         void updateTabActivity(int index);
+        void updateMenusForTab(int index);
+        void updateWindowsMenu();
+        void setUpdateSpeed(int ms, bool paused);
+        void refreshNow();
+        void onMetrics();
+        void applyAlwaysOnTop();
+        void setCompactMode(bool compact);
+        void showResourceMonitor();
+        void showServicesWindow();
+        void goToProcess(pid_t pid);
+        void restoreFromTray();
+        void runNewTask();
+        void selectColumns();
 
-        Ui::MainWindow *ui;
-
+        QTabWidget                *m_tabs;
         OS::ProcessRefreshService *m_processRefreshService;
-        ProcessesWidget   *m_processesWidget;
-        PerformanceWidget *m_performanceWidget;
-        UsersWidget       *m_usersWidget;
-        ServicesWidget    *m_servicesWidget;
+        Win7::ApplicationsPage    *m_applications;
+        ProcessesWidget           *m_processes;
+        ServicesWidget            *m_services;
+        Win7::PerformancePage     *m_performance;
+        Win7::NetworkingPage      *m_networking;
+        Win7::UsersPage           *m_users;
+
+        QWidget           *m_resourceMonitorWindow { nullptr };
+        PerformanceWidget *m_resourceMonitor { nullptr };
+        QWidget           *m_servicesWindow { nullptr };
+
+        QLabel  *m_statusProcesses;
+        QLabel  *m_statusCpu;
+        QLabel  *m_statusMemory;
+        QSystemTrayIcon *m_tray { nullptr };
+        QAction *m_trayAlwaysOnTop { nullptr };
+
+        // Menus and the actions that depend on the tab
+        QMenu   *m_windowsMenu { nullptr };
+        QAction *m_alwaysOnTop { nullptr };
+        QAction *m_minimizeOnUse { nullptr };
+        QAction *m_hideWhenMinimized { nullptr };
+        QAction *m_showFullAccountName { nullptr };
+        QAction *m_tabAlwaysActive { nullptr };
+        QAction *m_viewSeparator { nullptr };
+        QAction *m_largeIcons { nullptr };
+        QAction *m_smallIcons { nullptr };
+        QAction *m_details { nullptr };
+        QAction *m_selectColumns { nullptr };
+        QAction *m_cpuHistoryMenu { nullptr };
+        QAction *m_oneGraphAll { nullptr };
+        QAction *m_oneGraphPerCpu { nullptr };
+        QAction *m_showKernelTimes { nullptr };
+        QAction *m_adapterHistoryMenu { nullptr };
+        QAction *m_bytesSent { nullptr };
+        QAction *m_bytesReceived { nullptr };
+        QAction *m_bytesTotal { nullptr };
+        QAction *m_speedHigh { nullptr };
+        QAction *m_speedNormal { nullptr };
+        QAction *m_speedLow { nullptr };
+        QAction *m_speedPaused { nullptr };
+        QList<QAction *> m_windowsActions;   ///< Tile H, Tile V, Minimize, Maximize, Cascade, Bring To Front
+
+        bool m_compact { false };
+        bool m_firstShow { true };
 };
+
 #endif // MAINWINDOW_H

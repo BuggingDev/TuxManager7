@@ -285,6 +285,7 @@ void AppRegistry::Annotate(QList<Process> &processes)
         Process &proc = processes[i];
         index_by_pid.insert(proc.PID, i);
         proc.IconName.clear();
+        proc.Description.clear();
         if (proc.IsKernelThread)
             continue;
 
@@ -294,11 +295,31 @@ void AppRegistry::Annotate(QList<Process> &processes)
         auto it = this->m_resolved.constFind(identity);
         if (it == this->m_resolved.cend())
             it = this->m_resolved.insert(identity, this->resolveOwn(proc));
-        proc.IconName = it.value();
+        proc.IconName = it.value().Icon;
+        proc.Description = it.value().Name;
     }
 
     for (Process &proc : processes)
     {
+        // Helpers started by an application share its description (as the
+        // Windows 7 list does for e.g. every browser process).
+        if (!proc.IsKernelThread && proc.Description.isEmpty() && !proc.IconName.isEmpty())
+        {
+            pid_t dppid = proc.PPID;
+            for (int depth = 0; depth < MAX_ANCESTOR_DEPTH && dppid > 0; ++depth)
+            {
+                const auto dit = index_by_pid.constFind(dppid);
+                if (dit == index_by_pid.cend())
+                    break;
+                const Process &ancestor = processes.at(dit.value());
+                if (!ancestor.Description.isEmpty() && ancestor.IconName == proc.IconName)
+                {
+                    proc.Description = ancestor.Description;
+                    break;
+                }
+                dppid = ancestor.PPID;
+            }
+        }
         if (proc.IsKernelThread || !proc.IconName.isEmpty())
             continue;
 
@@ -312,6 +333,8 @@ void AppRegistry::Annotate(QList<Process> &processes)
             if (!ancestor.IconName.isEmpty())
             {
                 proc.IconName = ancestor.IconName;
+                if (proc.Description.isEmpty())
+                    proc.Description = ancestor.Description;
                 break;
             }
             ppid = ancestor.PPID;
@@ -707,7 +730,7 @@ QString AppRegistry::resolveExec(const QString &exec) const
 }
 
 // Runs once per process identity, so /proc is only read for processes not seen before.
-QString AppRegistry::resolveOwn(const Process &proc) const
+AppRegistry::Resolution AppRegistry::resolveOwn(const Process &proc) const
 {
     const QString cgroup = readCGroup(proc.PID);
     if (!cgroup.isEmpty())
@@ -715,9 +738,8 @@ QString AppRegistry::resolveOwn(const Process &proc) const
         const QString app_id = AppIdFromCGroup(cgroup);
         if (!app_id.isEmpty())
         {
-            const auto it = this->m_byId.constFind(app_id);
-            if (it != this->m_byId.cend())
-                return it.value().Icon;
+            if (this->m_byId.contains(app_id))
+                return this->fromEntry(app_id);
         }
     }
 
@@ -727,9 +749,8 @@ QString AppRegistry::resolveOwn(const Process &proc) const
         const QString app_id = flatpakAppId(proc.PID);
         if (!app_id.isEmpty())
         {
-            const auto it = this->m_byId.constFind(app_id);
-            if (it != this->m_byId.cend())
-                return it.value().Icon;
+            if (this->m_byId.contains(app_id))
+                return this->fromEntry(app_id);
         }
     }
 
@@ -744,27 +765,35 @@ QString AppRegistry::resolveOwn(const Process &proc) const
         {
             const QString by_snap = this->m_bySnap.value(snap_match.captured(1));
             if (!by_snap.isEmpty())
-                return this->m_byId.value(by_snap).Icon;
+                return this->fromEntry(by_snap);
         }
 
         const QString by_exec = this->m_byExec.value(exe);
         if (!by_exec.isEmpty())
-            return this->m_byId.value(by_exec).Icon;
+            return this->fromEntry(by_exec);
 
         const QString replacement = executableExceptions().value(QFileInfo(exe).fileName());
         if (!replacement.isEmpty())
         {
             const QString by_basename = this->m_byExecBasename.value(replacement);
             if (!by_basename.isEmpty())
-                return this->m_byId.value(by_basename).Icon;
+                return this->fromEntry(by_basename);
         }
     }
 
     const QString theme_name = proc.Name.section(' ', 0, 0).toLower();
     if (!theme_name.isEmpty() && this->themeHasIcon(theme_name))
-        return theme_name;
+        return Resolution { theme_name, QString() };
 
-    return QString();
+    return Resolution();
+}
+
+AppRegistry::Resolution AppRegistry::fromEntry(const QString &desktopId) const
+{
+    const auto it = this->m_byId.constFind(desktopId);
+    if (it == this->m_byId.cend())
+        return Resolution();
+    return Resolution { it.value().Icon, it.value().Name };
 }
 
 QString AppRegistry::unescapeUnitName(const QString &name)

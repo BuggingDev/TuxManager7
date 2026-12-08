@@ -53,6 +53,8 @@ namespace OS
                 ColPriority,
                 ColNice,
                 ColCmdline,
+                ColMemPrivate,
+                ColDescription,
                 ColCount
             };
 
@@ -70,6 +72,7 @@ namespace OS
             void SetProcesses(const QList<Process> &processes);
             /// Registry used to provide icons for the name column; nullptr disables icons.
             void SetAppRegistry(AppRegistry *registry) { this->m_appRegistry = registry; }
+            void SetShowIcons(bool show) { this->m_showIcons = show; }
             QModelIndex IndexForPid(pid_t pid) const;
 
         private:
@@ -82,6 +85,7 @@ namespace OS
 
             Node *m_root { nullptr };
             AppRegistry *m_appRegistry { nullptr };
+            bool m_showIcons { true };
             QHash<pid_t, Node *> m_byPid;
 
             static QString columnHeader(Column col);

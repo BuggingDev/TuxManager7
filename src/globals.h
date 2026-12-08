@@ -19,8 +19,10 @@
 #ifndef GLOBALS_H
 #define GLOBALS_H
 
-#define TUX_MANAGER_VERSION_STRING     "1.1.0"
-#define TUX_MANAGER_PRODUCT_NAME       "TuxManager"
+#define TUX_MANAGER_VERSION_STRING     "1.1.0-win7.1"
+//! Also the settings folder (~/.config/TuxManager7), so TuxManager7 and an
+//! installed upstream Tux Manager keep separate settings.
+#define TUX_MANAGER_PRODUCT_NAME       "TuxManager7"
 
 /// Number of historical samples kept per metric (max graph window: 15 min at 1 Hz).
 #define TUX_MANAGER_HISTORY_SIZE       900

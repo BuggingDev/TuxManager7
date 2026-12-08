@@ -55,10 +55,18 @@ class ServicesWidget : public QWidget
     Q_OBJECT
 
     public:
-        explicit ServicesWidget(QWidget *parent = nullptr);
+        //! detailed=false: the Windows 7 Services tab (Name, PID, Description,
+        //! Status, Group and a "Services..." button); detailed=true: the full
+        //! list with search and every systemd column, used by "Services...".
+        explicit ServicesWidget(QWidget *parent = nullptr, bool detailed = false);
         ~ServicesWidget();
         void SetActive(bool active);
         bool IsActive() const { return this->m_active; }
+        //! Selects a service ("sshd" or "sshd.service"), now or after the next refresh.
+        void SelectService(const QString &name);
+        //! View > Refresh Now (also while paused).
+        void RefreshNow();
+        void SetInterval(int ms);
 
     private slots:
         void onTimerTick();
@@ -68,6 +76,8 @@ class ServicesWidget : public QWidget
 
     signals:
         void requestRefresh(quint64 token);
+        void servicesWindowRequested();
+        void goToProcessRequested(pid_t pid);
 
     private:
         Ui::ServicesWidget *ui;
@@ -77,12 +87,15 @@ class ServicesWidget : public QWidget
         QThread            *m_workerThread { nullptr };
         ServiceRefreshWorker *m_worker { nullptr };
         bool                m_active { false };
+        bool                m_detailed { false };
         bool                m_tableContextMenuOpen { false };
         bool                m_refreshInFlight { false };
         bool                m_refreshPending { false };
         bool                m_headerPersistenceEnabled { false };
         quint64             m_refreshToken { 0 };
+        QString             m_pendingSelection;
 
+        bool selectPending();
         void startRefresh();
         QModelIndex sourceIndexFromProxy(const QModelIndex &proxyIndex) const;
         QString serviceUnitFromSourceIndex(const QModelIndex &sourceIndex) const;

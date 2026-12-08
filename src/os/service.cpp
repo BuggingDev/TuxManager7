@@ -19,9 +19,97 @@
 #include "service.h"
 #include "servicehelper.h"
 
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QHash>
 #include <QRegularExpression>
 
 using namespace OS;
+
+namespace
+{
+    struct UnitProcessInfo
+    {
+        pid_t   Pid { 0 };
+        QString Group;
+    };
+
+    //! Group name the way the Windows 7 Services tab shows a service host
+    //! group: the slice that holds several instances of one template
+    //! (system-getty.slice -> getty), empty for units directly in system.slice.
+    QString groupFromSlice(const QString &slice)
+    {
+        QString name = slice;
+        if (name.endsWith(QLatin1String(".slice")))
+            name.chop(6);
+        if (name == QLatin1String("system"))
+            return QString();
+        if (name.startsWith(QLatin1String("system-")))
+            name = name.mid(7);
+        name.replace(QLatin1String("\\x2d"), QLatin1String("-"));
+        return name;
+    }
+
+    //! Walk a cgroup v2 slice: every *.service directory is a unit whose
+    //! cgroup.procs lists its processes; nested *.slice directories group units.
+    void scanSlice(const QString &dir, const QString &slice, QHash<QString, UnitProcessInfo> &out, int depth)
+    {
+        if (depth > 4)
+            return;
+        QDirIterator it(dir, QDir::Dirs | QDir::NoDotAndDotDot);
+        while (it.hasNext())
+        {
+            const QString path = it.next();
+            const QString name = it.fileName();
+            if (name.endsWith(QLatin1String(".slice")))
+            {
+                scanSlice(path, name, out, depth + 1);
+                continue;
+            }
+            if (!name.endsWith(QLatin1String(".service")))
+                continue;
+
+            UnitProcessInfo info;
+            info.Group = groupFromSlice(slice);
+            QFile procs(path + QLatin1String("/cgroup.procs"));
+            if (procs.open(QIODevice::ReadOnly))
+            {
+                const QList<QByteArray> lines = procs.readAll().split('\n');
+                for (const QByteArray &line : lines)
+                {
+                    bool ok = false;
+                    const int pid = line.trimmed().toInt(&ok);
+                    if (ok && pid > 0 && (info.Pid == 0 || pid < info.Pid))
+                        info.Pid = pid;
+                }
+            }
+            out.insert(name, info);
+        }
+    }
+
+    void fillProcessInfo(QList<Service> &services)
+    {
+        QHash<QString, UnitProcessInfo> units;
+        for (const QString &root : { QStringLiteral("/sys/fs/cgroup/system.slice"),
+                                     QStringLiteral("/sys/fs/cgroup/systemd/system.slice") })
+        {
+            if (QDir(root).exists())
+            {
+                scanSlice(root, QStringLiteral("system.slice"), units, 0);
+                break;
+            }
+        }
+        for (Service &s : services)
+        {
+            const auto it = units.constFind(s.Unit);
+            if (it == units.cend())
+                continue;
+            s.MainPID = it->Pid;
+            s.Group = it->Group;
+        }
+    }
+}
 
 QList<Service> Service::LoadAll(QString *error)
 {
@@ -49,6 +137,7 @@ QList<Service> Service::LoadAll(QString *error)
             s.SubState = r.subState;
             out.append(s);
         }
+        fillProcessInfo(out);
         if (error)
             error->clear();
         return out;
@@ -97,6 +186,7 @@ QList<Service> Service::LoadAll(QString *error)
         out.append(s);
     }
 
+    fillProcessInfo(out);
     if (error)
         error->clear();
     return out;

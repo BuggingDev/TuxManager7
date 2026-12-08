@@ -81,6 +81,20 @@ namespace OS
             bool    IORatesAvailable { false };  ///< True when a previous I/O sample exists.
             bool    IOPermissionDenied { false }; ///< True when I/O metrics were skipped due to permissions.
             QString IconName;                 ///< Theme icon name or absolute icon path resolved by AppRegistry, empty for generic
+            QString Description;              ///< Application name resolved by AppRegistry (Windows 7 "Description" column)
+
+            //! Windows 7 style values shared by the process list and tree.
+            static QString Win7Cpu(double cpuPercentOfOneCore);
+            static QString Win7Kb(quint64 kb);
+            static double  Win7CpuValue(double cpuPercentOfOneCore);
+            //! Windows priority class for a kernel priority and nice value:
+            //! Realtime, High, Above Normal, Normal, Below Normal or Low.
+            enum Win7Priority { Win7Realtime, Win7High, Win7AboveNormal, Win7Normal, Win7BelowNormal, Win7Low };
+            static Win7Priority Win7PriorityOf(int priority, int nice);
+            static QString Win7PriorityClass(int priority, int nice);
+            //! The nice value TuxManager7 uses for a priority class.
+            static int Win7NiceFor(Win7Priority priority);
+            quint64 PrivateKb() const { return VMRssKb > SharedKb ? VMRssKb - SharedKb : 0; }
 
             /// Load a snapshot of every running process from /proc.
             static QList<Process> LoadAll();

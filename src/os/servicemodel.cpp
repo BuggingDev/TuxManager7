@@ -66,10 +66,12 @@ QVariant ServiceModel::data(const QModelIndex &index, int role) const
         switch (static_cast<Column>(index.column()))
         {
             case ColService:     return displayServiceUnit(s.Unit);
-            case ColLoad:        return s.LoadState;
-            case ColActive:      return s.ActiveState;
-            case ColSubState:    return s.SubState;
+            case ColPid:         return s.MainPID > 0 ? QVariant(static_cast<qlonglong>(s.MainPID)) : QVariant(QString());
             case ColDescription: return s.Description;
+            case ColActive:      return StatusText(s.ActiveState);
+            case ColGroup:       return s.Group;
+            case ColLoad:        return s.LoadState;
+            case ColSubState:    return s.SubState;
             default:             return {};
         }
     }
@@ -79,15 +81,32 @@ QVariant ServiceModel::data(const QModelIndex &index, int role) const
         switch (static_cast<Column>(index.column()))
         {
             case ColService:     return s.Unit;
-            case ColLoad:        return s.LoadState;
-            case ColActive:      return s.ActiveState;
-            case ColSubState:    return s.SubState;
+            case ColPid:         return static_cast<qlonglong>(s.MainPID);
             case ColDescription: return s.Description;
+            case ColActive:      return s.ActiveState;
+            case ColGroup:       return s.Group;
+            case ColLoad:        return s.LoadState;
+            case ColSubState:    return s.SubState;
             default:             return {};
         }
     }
 
+    if (role == Qt::TextAlignmentRole && index.column() == ColPid)
+        return QVariant(Qt::AlignRight | Qt::AlignVCenter);
+
     return {};
+}
+
+QString ServiceModel::StatusText(const QString &activeState)
+{
+    if (activeState == QLatin1String("active") || activeState == QLatin1String("reloading")
+        || activeState == QLatin1String("refreshing"))
+        return tr("Running");
+    if (activeState == QLatin1String("activating"))
+        return tr("Starting");
+    if (activeState == QLatin1String("deactivating"))
+        return tr("Stopping");
+    return tr("Stopped");
 }
 
 QVariant ServiceModel::headerData(int section, Qt::Orientation orientation, int role) const
@@ -99,11 +118,13 @@ QVariant ServiceModel::headerData(int section, Qt::Orientation orientation, int 
 
     switch (static_cast<Column>(section))
     {
-        case ColService:     return tr("Service");
-        case ColLoad:        return tr("Load");
-        case ColActive:      return tr("Active");
-        case ColSubState:    return tr("SubState");
+        case ColService:     return tr("Name");
+        case ColPid:         return tr("PID");
         case ColDescription: return tr("Description");
+        case ColActive:      return tr("Status");
+        case ColGroup:       return tr("Group");
+        case ColLoad:        return tr("Load");
+        case ColSubState:    return tr("Sub-state");
         default:             return {};
     }
 }

@@ -35,23 +35,10 @@ namespace
     // this is only for loading of settings - we never write to old path
     std::unique_ptr<QSettings> getSettings()
     {
-        auto current = std::make_unique<QSettings>();
-
-        // If the new path is already containing data use it to read settings, otherwise try fallback to old path
-        if (!current->allKeys().isEmpty())
-            return current;
-
-        auto legacy = std::make_unique<QSettings>(
-            QSettings::NativeFormat,
-            QSettings::UserScope,
-            "Tux Manager",
-            "Tux Manager");
-
-        if (!legacy->allKeys().isEmpty())
-            return legacy;
-
-        // Neither new or old path contains any data, use new path
-        return current;
+        // TuxManager7 is a separate application with its own settings
+        // (~/.config/TuxManager7); it does not read the "Tux Manager" ones,
+        // whose column layout is not the Windows 7 one.
+        return std::make_unique<QSettings>();
     }
 }
 
@@ -137,11 +124,11 @@ void Configuration::Load()
     this->PerformanceSplitterState = s.value("Performance/SplitterState",     this->PerformanceSplitterState).toByteArray();
 
     // For now this is hardcoded, we may want to make it customizable later
-    this->RefreshRateAvailableIntervals = { 250, 500, 1000, 2000, 5000, 15000 };
+    this->RefreshRateAvailableIntervals = { 250, 500, 1000, 2000, 4000, 5000, 15000 };
     this->DataWindowAvailableIntervals = { 60, 120, 300, 900 };
 
     if (!this->RefreshRateAvailableIntervals.contains(this->RefreshRateMs))
-        this->RefreshRateMs = this->RefreshRateAvailableIntervals[0];
+        this->RefreshRateMs = 1000;
 
     if (!this->DataWindowAvailableIntervals.contains(this->PerfGraphWindowSec))
         this->PerfGraphWindowSec = this->DataWindowAvailableIntervals[0];

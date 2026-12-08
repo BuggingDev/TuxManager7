@@ -22,10 +22,13 @@
 #include "os/servicehelper.h"
 #include "configuration.h"
 #include "ui/uihelper.h"
+#include "win7/win7views.h"
 
 #include <QClipboard>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QGuiApplication>
+#include <QPushButton>
 #include <QMenu>
 #include <QMetaObject>
 #include <QMessageBox>
@@ -44,7 +47,7 @@ void ServiceRefreshWorker::fetch(quint64 token)
     emit fetched(token, systemdAvailable, reason, services, error);
 }
 
-ServicesWidget::ServicesWidget(QWidget *parent)
+ServicesWidget::ServicesWidget(QWidget *parent, bool detailed)
     : QWidget(parent)
     , ui(new Ui::ServicesWidget)
     , m_model(new OS::ServiceModel(this))
@@ -52,8 +55,35 @@ ServicesWidget::ServicesWidget(QWidget *parent)
     , m_refreshTimer(new QTimer(this))
     , m_workerThread(new QThread(this))
     , m_worker(new ServiceRefreshWorker())
+    , m_detailed(detailed)
 {
     this->ui->setupUi(this);
+
+    if (!detailed)
+    {
+        // Windows 7: no search box or counter, a "Services..." button bottom
+        // right with the administrator shield
+        Win7::HeaderView::Install(this->ui->tableView);
+        this->ui->searchLabel->hide();
+        this->ui->searchEdit->hide();
+        this->ui->statusLabel->hide();
+        for (int i = 0; i < this->ui->toolbarLayout->count(); ++i)
+            if (QSpacerItem *spacer = this->ui->toolbarLayout->itemAt(i)->spacerItem())
+                spacer->changeSize(0, 0, QSizePolicy::Fixed, QSizePolicy::Fixed);
+        this->ui->toolbarLayout->setSpacing(0);
+        Win7::SetPageMargins(this->ui->verticalLayout, this);
+        this->ui->tableView->setAlternatingRowColors(false);
+        this->ui->tableView->setWordWrap(false);
+        this->ui->tableView->setTabKeyNavigation(false);
+        this->ui->tableView->verticalHeader()->setDefaultSectionSize(this->fontMetrics().height() + 2);
+        auto *buttons = new QHBoxLayout();
+        Win7::SetButtonRowSpacing(buttons, this);
+        buttons->addStretch(1);
+        auto *servicesButton = new Win7::ShieldButton(tr("&Services..."), this);
+        buttons->addWidget(servicesButton);
+        this->ui->verticalLayout->addLayout(buttons);
+        connect(servicesButton, &QPushButton::clicked, this, &ServicesWidget::servicesWindowRequested);
+    }
     qRegisterMetaType<OS::Service>("Os::Service");
     qRegisterMetaType<QList<OS::Service>>("QList<Os::Service>");
 
@@ -71,26 +101,44 @@ ServicesWidget::ServicesWidget(QWidget *parent)
     hv->setSectionsMovable(true);
     hv->setStretchLastSection(false);
     hv->setContextMenuPolicy(Qt::CustomContextMenu);
-    hv->setSectionResizeMode(0, QHeaderView::Interactive);
-    hv->setSectionResizeMode(1, QHeaderView::Interactive);
-    hv->setSectionResizeMode(2, QHeaderView::Interactive);
-    hv->setSectionResizeMode(3, QHeaderView::Interactive);
-    hv->setSectionResizeMode(4, QHeaderView::Stretch);
-    hv->setMinimumSectionSize(60);
+    for (int col = 0; col < OS::ServiceModel::ColCount; ++col)
+        hv->setSectionResizeMode(col, QHeaderView::Interactive);
+    hv->setMinimumSectionSize(30);
     connect(hv, &QHeaderView::sectionMoved, this, [this]() { this->saveHeaderState(); });
     connect(hv, &QHeaderView::sectionResized, this, [this]() { this->saveHeaderState(); });
-    this->ui->tableView->setColumnWidth(0, 260);
-    this->ui->tableView->setColumnWidth(1, 90);
-    this->ui->tableView->setColumnWidth(2, 90);
-    this->ui->tableView->setColumnWidth(3, 100);
-    this->ui->tableView->setSortingEnabled(true);
-    this->ui->tableView->sortByColumn(0, Qt::AscendingOrder);
-    if (!CFG->ServicesHeaderState.isEmpty())
-        hv->restoreState(CFG->ServicesHeaderState);
-    this->m_headerPersistenceEnabled = true;
+    QTableView *tv = this->ui->tableView;
+    tv->setColumnWidth(OS::ServiceModel::ColService, 120);
+    tv->setColumnWidth(OS::ServiceModel::ColPid, 50);
+    tv->setColumnWidth(OS::ServiceModel::ColDescription, 220);
+    tv->setColumnWidth(OS::ServiceModel::ColActive, 70);
+    tv->setColumnWidth(OS::ServiceModel::ColGroup, 110);
+    tv->setColumnWidth(OS::ServiceModel::ColLoad, 80);
+    tv->setColumnWidth(OS::ServiceModel::ColSubState, 80);
+    if (!detailed)
+    {
+        hv->hideSection(OS::ServiceModel::ColLoad);
+        hv->hideSection(OS::ServiceModel::ColSubState);
+    } else
+    {
+        hv->setSectionResizeMode(OS::ServiceModel::ColDescription, QHeaderView::Stretch);
+    }
+    tv->setSortingEnabled(true);
+    tv->sortByColumn(OS::ServiceModel::ColService, Qt::AscendingOrder);
+    if (!detailed)
+    {
+        Win7::ShowColumnLines(tv, hv);
+        // Windows 7: Name 80, PID 40, Description 80, Status 52, Group 80 px
+        if (CFG->ServicesHeaderState.isEmpty() || !hv->restoreState(CFG->ServicesHeaderState))
+            Win7::FitColumnsWhenShown(tv, hv, {
+                { OS::ServiceModel::ColService, 80 }, { OS::ServiceModel::ColPid, 40 },
+                { OS::ServiceModel::ColDescription, 80 }, { OS::ServiceModel::ColActive, 52 },
+                { OS::ServiceModel::ColGroup, 80 } });
+    }
+    this->m_headerPersistenceEnabled = !detailed;
 
     connect(hv, &QHeaderView::customContextMenuRequested, this, &ServicesWidget::onHeaderContextMenu);
     connect(this->ui->tableView, &QTableView::customContextMenuRequested, this, &ServicesWidget::onTableContextMenu);
+    Win7::OpenKeyboardMenusAtSelection(this->ui->tableView);
     connect(this->m_refreshTimer, &QTimer::timeout, this, &ServicesWidget::onTimerTick);
 
     this->m_worker->moveToThread(this->m_workerThread);
@@ -130,6 +178,45 @@ void ServicesWidget::onTimerTick()
     if (CFG->RefreshPaused)
         return;
     this->startRefresh();
+}
+
+void ServicesWidget::SelectService(const QString &name)
+{
+    this->m_pendingSelection = name.endsWith(QLatin1String(".service")) ? name : name + QStringLiteral(".service");
+    this->selectPending();
+}
+
+bool ServicesWidget::selectPending()
+{
+    const QList<OS::Service> &services = this->m_model->services();
+    for (int row = 0; row < services.size(); ++row)
+    {
+        if (services.at(row).Unit != this->m_pendingSelection)
+            continue;
+        const QModelIndex proxyIndex = this->m_proxy->mapFromSource(this->m_model->index(row, OS::ServiceModel::ColService));
+        if (!proxyIndex.isValid())
+            return false;
+        this->ui->tableView->selectionModel()->select(proxyIndex, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        this->ui->tableView->setCurrentIndex(proxyIndex);
+        this->ui->tableView->scrollTo(proxyIndex, QAbstractItemView::PositionAtCenter);
+        this->ui->tableView->setFocus();
+        this->m_pendingSelection.clear();
+        return true;
+    }
+    return false;
+}
+
+void ServicesWidget::RefreshNow()
+{
+    const bool paused = CFG->RefreshPaused;
+    CFG->RefreshPaused = false;
+    this->startRefresh();
+    CFG->RefreshPaused = paused;
+}
+
+void ServicesWidget::SetInterval(int ms)
+{
+    this->m_refreshTimer->setInterval(ms);
 }
 
 void ServicesWidget::startRefresh()
@@ -212,6 +299,8 @@ void ServicesWidget::onRefreshFinished(quint64 token, bool systemdAvailable, con
             [this](const QModelIndex &sourceIndex) -> QModelIndex { return this->m_proxy->mapFromSource(sourceIndex); },
             [this](const QModelIndex &sourceKeyIndex) -> QVariant { return this->m_model->data(sourceKeyIndex, Qt::UserRole); },
             snapshot);
+        if (!this->m_pendingSelection.isEmpty())
+            this->selectPending();
     }
 
     if (this->m_active && this->m_refreshPending && !CFG->RefreshPaused)
@@ -250,6 +339,42 @@ void ServicesWidget::onTableContextMenu(const QPoint &pos)
     const bool hasSingleTargetService = !targetUnit.isEmpty() && !multipleRowsSelected;
 
     QMenu menu(this);
+
+    // Windows 7 order: Start Service, Stop Service, Go to Process
+    pid_t targetPid = 0;
+    if (sourceTargetIndex.isValid())
+        targetPid = static_cast<pid_t>(this->m_model->data(sourceTargetIndex.sibling(sourceTargetIndex.row(), OS::ServiceModel::ColPid), Qt::UserRole).toLongLong());
+
+    QAction *startServiceAct = menu.addAction(tr("Start Service"));
+    startServiceAct->setEnabled(hasSingleTargetService);
+    connect(startServiceAct, &QAction::triggered, this, [this, targetUnit]()
+    {
+        this->manageServiceUnit(targetUnit, OS::ServiceHelper::UnitAction::Start, tr("start"));
+    });
+    QAction *stopServiceAct = menu.addAction(tr("Stop Service"));
+    stopServiceAct->setEnabled(hasSingleTargetService);
+    connect(stopServiceAct, &QAction::triggered, this, [this, targetUnit]()
+    {
+        this->manageServiceUnit(targetUnit, OS::ServiceHelper::UnitAction::Stop, tr("stop"));
+    });
+    QAction *goToProcessAct = menu.addAction(tr("Go to Process"));
+    goToProcessAct->setEnabled(hasSingleTargetService && targetPid > 0);
+    connect(goToProcessAct, &QAction::triggered, this, [this, targetPid]()
+    {
+        emit this->goToProcessRequested(targetPid);
+    });
+
+    if (!this->m_detailed)
+    {
+        // The Windows 7 tab offers only those three
+        menu.exec(this->ui->tableView->viewport()->mapToGlobal(pos));
+        this->m_tableContextMenuOpen = false;
+        if (this->m_active && this->m_refreshPending && !CFG->RefreshPaused)
+            this->startRefresh();
+        return;
+    }
+    menu.addSeparator();
+
     QMenu *copyMenu = menu.addMenu(tr("Copy"));
 
     QAction *copyRowAct = copyMenu->addAction(tr("Entire row"));
@@ -271,22 +396,6 @@ void ServicesWidget::onTableContextMenu(const QPoint &pos)
     connect(copyCellAct, &QAction::triggered, this, [this, targetIndex]()
     {
         QGuiApplication::clipboard()->setText(this->ui->tableView->model()->data(targetIndex, Qt::DisplayRole).toString());
-    });
-
-    menu.addSeparator();
-
-    QAction *startAct = menu.addAction(tr("Start"));
-    startAct->setEnabled(hasSingleTargetService);
-    connect(startAct, &QAction::triggered, this, [this, targetUnit]()
-    {
-        this->manageServiceUnit(targetUnit, OS::ServiceHelper::UnitAction::Start, tr("start"));
-    });
-
-    QAction *stopAct = menu.addAction(tr("Stop"));
-    stopAct->setEnabled(hasSingleTargetService);
-    connect(stopAct, &QAction::triggered, this, [this, targetUnit]()
-    {
-        this->manageServiceUnit(targetUnit, OS::ServiceHelper::UnitAction::Stop, tr("stop"));
     });
 
     QAction *restartAct = menu.addAction(tr("Restart"));
@@ -316,10 +425,6 @@ void ServicesWidget::onTableContextMenu(const QPoint &pos)
     {
         this->manageServiceUnit(targetUnit, OS::ServiceHelper::UnitAction::ReloadOrRestart, tr("reload or restart"));
     });
-
-    menu.addSeparator();
-    UIHelper::AddRefreshIntervalContextMenu(&menu, this->m_refreshTimer, this->m_active);
-    UIHelper::AddGlobalContextMenuItems(&menu, this);
 
     menu.exec(this->ui->tableView->viewport()->mapToGlobal(pos));
 

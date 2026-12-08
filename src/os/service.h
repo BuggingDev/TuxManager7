@@ -22,6 +22,7 @@
 #include <QList>
 #include <QMetaType>
 #include <QString>
+#include <sys/types.h>
 
 namespace OS
 {
@@ -33,6 +34,8 @@ namespace OS
             QString ActiveState;  ///< active/inactive/failed/...
             QString SubState;     ///< running/exited/dead/...
             QString Description;
+            pid_t   MainPID { 0 };  ///< Lowest PID in the unit's cgroup, 0 when not running
+            QString Group;          ///< Slice that groups the unit (e.g. getty), empty for plain system.slice
 
             static QList<Service> LoadAll(QString *error = nullptr);
     };

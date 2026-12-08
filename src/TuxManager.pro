@@ -1,9 +1,9 @@
-QT       += core gui
+QT       += core gui dbus
 
 greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 
 CONFIG += c++17
-TARGET = tux-manager
+TARGET = taskmgr
 
 # You can make your code fail to compile if it uses deprecated APIs.
 # In order to do so, uncomment the following line.
@@ -63,7 +63,16 @@ SOURCES += \
     perf/swapgrapharea.cpp \
     perf/swapdetailwidget.cpp \
     perf/memorybar.cpp \
-    perf/memorydetailwidget.cpp
+    perf/memorydetailwidget.cpp \
+    win7/applicationspage.cpp \
+    win7/kwinwindows.cpp \
+    win7/networkingpage.cpp \
+    win7/performancepage.cpp \
+    win7/processactions.cpp \
+    win7/selectcolumnsdialog.cpp \
+    win7/userspage.cpp \
+    win7/win7views.cpp \
+    win7/win7widgets.cpp
 
 HEADERS += \
     aboutdialog.h \
@@ -120,12 +129,20 @@ HEADERS += \
     perf/swapgrapharea.h \
     perf/swapdetailwidget.h \
     perf/memorybar.h \
-    perf/memorydetailwidget.h
+    perf/memorydetailwidget.h \
+    win7/applicationspage.h \
+    win7/kwinwindows.h \
+    win7/networkingpage.h \
+    win7/performancepage.h \
+    win7/processactions.h \
+    win7/selectcolumnsdialog.h \
+    win7/userspage.h \
+    win7/win7views.h \
+    win7/win7widgets.h
 
 FORMS += \
     aboutdialog.ui \
     colorschemedialog.ui \
-    mainwindow.ui \
     processeswidget.ui \
     performancewidget.ui \
     runtaskdialog.ui \

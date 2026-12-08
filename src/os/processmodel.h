@@ -55,6 +55,8 @@ namespace OS
                 ColPriority,
                 ColNice,
                 ColCmdline,
+                ColMemPrivate,     ///< Windows 7 "Memory (Private Working Set)": resident minus shared
+                ColDescription,    ///< Application name from its .desktop entry
                 ColCount           ///< Sentinel — always last
             };
 
@@ -76,6 +78,7 @@ namespace OS
             void SetProcesses(const QList<Process> &processes);
             /// Registry used to provide icons for the name column; nullptr disables icons.
             void SetAppRegistry(AppRegistry *registry) { this->m_appRegistry = registry; }
+            void SetShowIcons(bool show) { this->m_showIcons = show; }
             void SetShowKernelTasks(bool show) { this->m_showKernelTasks = show; }
             void SetShowOtherUsersProcs(bool show) { this->m_showOtherUsersProcs = show; }
             void SetIOMetricsEnabled(bool enabled);
@@ -87,6 +90,7 @@ namespace OS
         private:
             QList<Process>          m_processes;
             AppRegistry            *m_appRegistry { nullptr };
+            bool                    m_showIcons { true };
             QHash<pid_t, quint64>   m_prevTicks;               ///< cpuTicks from previous sample
             QHash<pid_t, quint64>   m_prevIoReadBytes;
             QHash<pid_t, quint64>   m_prevIoWriteBytes;

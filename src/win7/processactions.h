@@ -1,0 +1,61 @@
+/*
+ * Tux Manager - Linux system monitor
+ * Copyright (C) 2026 Petr Bena <petr@bena.rocks>
+ * Windows 7 edition: Copyright (C) 2026 BuggingDev
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#ifndef WIN7_PROCESSACTIONS_H
+#define WIN7_PROCESSACTIONS_H
+
+#include "../os/process.h"
+
+#include <QCoreApplication>
+#include <QString>
+#include <sys/types.h>
+
+class QWidget;
+
+namespace Win7
+{
+    //! The process commands of the Windows 7 Processes tab, with the
+    //! Windows 7 confirmation and error texts.
+    class ProcessActions
+    {
+        Q_DECLARE_TR_FUNCTIONS(ProcessActions)
+
+        public:
+            //! "Do you want to end <name>?" then SIGTERM, and SIGKILL if the
+            //! process is still there three seconds later.
+            static bool EndProcess(QWidget *parent, pid_t pid, const QString &name);
+            //! The same for the process and all of its descendants.
+            static bool EndProcessTree(QWidget *parent, pid_t pid, const QString &name);
+            //! Set Priority: renices every thread of the process.
+            static void SetPriority(QWidget *parent, pid_t pid, OS::Process::Win7Priority priority);
+            //! Set Affinity...: the Processor Affinity dialog.
+            static void SetAffinity(QWidget *parent, pid_t pid, const QString &name);
+            //! Open File Location: shows the executable in the file manager.
+            static void OpenFileLocation(pid_t pid);
+            //! Properties: the file manager's properties dialog for the executable.
+            static void Properties(pid_t pid);
+            //! The systemd service (without .service) whose cgroup holds the process.
+            static QString ServiceOf(pid_t pid);
+
+        private:
+            static void accessDenied(QWidget *parent, const QString &title);
+    };
+}
+
+#endif // WIN7_PROCESSACTIONS_H
