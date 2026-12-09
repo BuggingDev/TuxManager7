@@ -662,7 +662,11 @@ void ProcessesPage::rebuild()
         }
     }
 
-    // Rows nobody touched: their processes ended. A row goes with its parent.
+    // Rows nobody touched: their processes ended. A row goes with its parent,
+    // so only the outermost are deleted, and they are all found before the
+    // first delete: deleting a row deletes its children, whose parent() could
+    // not be asked any more (in the hash's order, which differs from run to
+    // run, that read freed memory and crashed now and then)
     QList<QTreeWidgetItem *> stale;
     for (auto it = this->m_items.begin(); it != this->m_items.end();)
     {
@@ -676,9 +680,11 @@ void ProcessesPage::rebuild()
         }
     }
     const QSet<QTreeWidgetItem *> staleSet(stale.cbegin(), stale.cend());
+    QList<QTreeWidgetItem *> outermost;
     for (QTreeWidgetItem *item : std::as_const(stale))
         if (!staleSet.contains(item->parent()))
-            delete item;
+            outermost.append(item);
+    qDeleteAll(outermost);
 
     this->applyFilter();
     this->updateTotals();
