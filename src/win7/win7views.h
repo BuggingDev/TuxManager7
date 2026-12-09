@@ -25,6 +25,8 @@
 #include <QStatusBar>
 #include <QVector>
 
+#include <functional>
+
 class QAbstractItemView;
 class QLayout;
 class QStyleOptionHeader;
@@ -65,6 +67,12 @@ namespace Win7
             static HeaderView *Install(QTableView *view);
             //! Where the first column's label starts, at 96 dpi (6 by default).
             void SetFirstLabelPad(int pixels) { this->m_firstLabelPad = pixels; }
+            //! A layout's own look of the sorted column, called before the
+            //! label is drawn: returns true when it drew the section's sort
+            //! indicator, and then Windows 7's blue tint and arrow are left
+            //! out; false keeps them.
+            using SortPainter = std::function<bool(QPainter *painter, const QRect &rect, int logicalIndex, bool ascending)>;
+            void SetSortPainter(const SortPainter &painter);
 
         protected:
             void paintSection(QPainter *painter, const QRect &rect, int logicalIndex) const override;
@@ -76,6 +84,7 @@ namespace Win7
 
         private:
             int m_firstLabelPad { 6 };
+            SortPainter m_sortPainter;
     };
 
     //! Draws the faint line Windows 7 lists have at the right edge of every

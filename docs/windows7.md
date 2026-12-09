@@ -234,9 +234,22 @@ to the pixel on a 1530×870 px window.
 
 Windows 11 layout:
 
-- The typeface is Noto Sans, which reads well on Linux at these sizes and
-  comes with KDE Plasma; Windows 11 uses Segoe UI Variable. Its semibold is
+- The typeface is Windows 11's Segoe UI Variable when it is installed (it is
+  not shipped: copy SegUIVar.ttf from a Windows of your own). Task Manager
+  draws every size at its Text optical size, 10.5: the word positions of
+  12 px rows and the 14 px search prompt, and the width and ink of the 28 px
+  Performance heading, fit 10.5 within half a pixel, where an optical size
+  that follows the size (9 at 12 px, 21 or 28 at 28 px) is 2 to 3 px off;
+  the heading is Regular. Without it the typeface is Noto Sans, which reads
+  well on Linux at these sizes and comes with KDE Plasma; its semibold is
   Noto Sans Medium, which is as dark at 12 px.
+- Glyphs of Segoe Fluent Icons (also not shipped) get Windows 11's gray
+  antialiasing: DirectWrite lays more ink on the pixels an edge crosses than
+  FreeType, so the coverage is raised through a table fitted to the same
+  glyphs on Windows 11 screenshots (Qt's coverage 0.05 becomes 0.07, 0.25
+  becomes 0.50, 0.5 becomes 0.75).
+- The search prompt is upright in the dark theme, as Windows 11's, and in
+  italics in the light theme, as Windows 7's.
 - What the More menus hold: [TM11] shows only the buttons. Processes and
   Users: Group by type, Expand all, Collapse all. Performance: Copy and Open
   Resource Monitor. App history: Delete usage history. Startup apps: Open

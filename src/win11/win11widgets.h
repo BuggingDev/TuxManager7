@@ -56,8 +56,8 @@ namespace Win11
         inline QColor Content()         { return Pick(0xffffff, 0x191919); }
         inline QColor Accent()          { return Pick(0x3399ff, 0x4cc2ff); }
         // Windows 7 Task Manager's tab page border, measured [F2]; the dark
-        // card has none
-        inline QColor CardBorder()      { return Pick(0x898c95, 0x202020); }
+        // card's is Windows 11's card stroke, black at 10 % on the face [TM11C]
+        inline QColor CardBorder()      { return Pick(0x898c95, 0x1d1d1d); }
         // Windows 7 Task Manager's group box border, measured [F4]
         inline QColor Rule()            { return Pick(0xd5dfe5, 0x2c2c2c); }
         // The dividers of the theme's list header, measured
@@ -83,7 +83,59 @@ namespace Win11
         inline QColor SecondaryText()   { return Pick(0x4c607a, 0xcccccc); }
         // Links (Windows 7: COLOR_HOTLIGHT [W7C])
         inline QColor Link()            { return Pick(0x0066cc, 0x99ebff); }
+        // The dark theme's subtle fills, white at 6 % (hover, the current
+        // page) and 4 % (both, pressed), and its disabled text, white at
+        // 36 %: Windows 11's, measured on the face and the card [TM11C]
+        inline QColor SubtleFill()      { return QColor(255, 255, 255, 15); }
+        inline QColor SubtleFillDeep()  { return QColor(255, 255, 255, 10); }
+        inline QColor DisabledText()    { return QColor(255, 255, 255, 93); }
     }
+
+    //! Windows 11 Task Manager's icons: glyphs of the Segoe Fluent Icons
+    //! font, each found by matching the font's glyphs against the reference
+    //! shots [TM11C]. They are drawn where that font is installed (copied
+    //! from a Windows installation, as Win7Nux's "win7nux fonts" does; it is
+    //! never shipped); elsewhere the theme's icons stand in.
+    namespace Glyph
+    {
+        // Navigation pane, 16 px
+        constexpr char16_t Processes = 0xECAA;
+        constexpr char16_t Performance = 0xE9D9;
+        constexpr char16_t AppHistory = 0xE81C;
+        constexpr char16_t Startup = 0xEC4A;
+        constexpr char16_t Users = 0xE716;
+        constexpr char16_t Details = 0xE8FD;
+        constexpr char16_t Services = 0xEA86;
+        constexpr char16_t Settings = 0xE713;   // 15 px: Windows 11 animates its own
+        // Commands, 16 px
+        constexpr char16_t RunTask = 0xEFDA;
+        constexpr char16_t EndTask = 0xE733;    // also Disable
+        constexpr char16_t Efficiency = 0xEC0A;
+        constexpr char16_t Start = 0xE768;
+        constexpr char16_t Stop = 0xE71A;
+        constexpr char16_t Restart = 0xE777;
+        constexpr char16_t OpenServices = 0xE7C5;
+        constexpr char16_t Enable = 0xF78C;
+        constexpr char16_t Properties = 0xE679;
+        constexpr char16_t Disconnect = 0xF69B;
+        constexpr char16_t ManageAccounts = 0xE716;
+        // The search box's magnifier, 12 px
+        constexpr char16_t Search = 0xE71E;
+        // Sort chevrons, 9 px: the plain lists' (Details, Services) and the
+        // small ones of the other lists
+        constexpr char16_t SortUp = 0xE70E;
+        constexpr char16_t SortDown = 0xE70D;
+        constexpr char16_t SortUpSmall = 0xE96D;
+        constexpr char16_t SortDownSmall = 0xE96E;
+        // Row expanders, 12 px
+        constexpr char16_t Collapsed = 0xE970;
+        constexpr char16_t Expanded = 0xE96E;
+    }
+    //! Whether Segoe Fluent Icons is installed.
+    bool HasGlyphs();
+    //! Draws a glyph with its em box's top left at origin, the size in
+    //! pixels at 96 dpi; origin is in device pixels.
+    void PaintGlyph(QPainter &p, const QWidget *widget, const QPointF &origin, char16_t glyph, double pixels, const QColor &color);
 
     //! Windows 11 Task Manager's geometry in pixels at 96 dpi, measured on a
     //! 1530 x 870 window [TM11]. Coordinates are from the top left of the
@@ -201,6 +253,10 @@ namespace Win11
     //! Windows 7 Explorer's expand triangle, 6 px wide from left: filled and
     //! pointing down-right when expanded, an outline pointing right when not.
     void PaintTriangle(QPainter &p, double left, double middle, bool expanded);
+    //! A row's expander: Windows 11's chevron where its glyphs are
+    //! installed, else Windows 7 Explorer's triangle; centre is the
+    //! expander's centre (Metrics::ExpanderCentre), middle the row's.
+    void PaintExpander(QPainter &p, const QWidget *widget, double centre, double middle, bool expanded);
 
     //! A tree with Windows 7 Explorer's triangles and no branch lines.
     class TreeWidget : public QTreeWidget
@@ -292,9 +348,14 @@ namespace Win11
             CommandButton(const QIcon &icon, const QString &text, QWidget *parent = nullptr);
             QSize sizeHint() const override;
             QSize minimumSizeHint() const override;
+            //! Windows 11's glyph, drawn in place of the icon where it is installed.
+            void SetGlyph(char16_t glyph) { this->m_glyph = glyph; this->update(); }
 
         protected:
             void paintEvent(QPaintEvent *event) override;
+
+        private:
+            char16_t m_glyph { 0 };
     };
 
     //! The line between the first command and the others.
@@ -312,8 +373,9 @@ namespace Win11
             bool m_beforeMore;
     };
 
-    //! The search box of the search row, Windows 7's text box with the
-    //! magnifier where Windows 11 has it, before the text.
+    //! The search box of the search row: the magnifier where Windows 11 has
+    //! it, before the text, in Windows 7's text box in the light theme and in
+    //! Windows 11's in the dark one.
     class SearchBox : public QLineEdit
     {
         Q_OBJECT
@@ -341,7 +403,8 @@ namespace Win11
 
         public:
             explicit NavigationPane(QWidget *parent = nullptr);
-            void AddEntry(int id, const QIcon &icon, const QString &text, bool bottom = false);
+            //! glyph: Windows 11's, drawn in place of the icon where it is installed.
+            void AddEntry(int id, const QIcon &icon, char16_t glyph, const QString &text, bool bottom = false);
             void SetCurrent(int id);
             int Current() const { return this->m_current; }
             void SetExpanded(bool expanded);
@@ -364,10 +427,11 @@ namespace Win11
         private:
             struct Entry
             {
-                int     Id;
-                QIcon   Icon;
-                QString Text;
-                bool    Bottom;
+                int      Id;
+                QIcon    Icon;
+                char16_t Glyph;
+                QString  Text;
+                bool     Bottom;
             };
             //! -1 is the menu button, -2 nothing; otherwise an entry's index.
             int hitTest(const QPoint &pos) const;

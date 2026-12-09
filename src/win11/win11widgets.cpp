@@ -23,8 +23,10 @@
 #include <QFontDatabase>
 #include <QHeaderView>
 #include <QHelpEvent>
+#include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -38,7 +40,9 @@
 #include <QTableView>
 #include <QToolTip>
 #include <QTreeView>
+#include <QtMath>
 
+#include <array>
 #include <cmath>
 
 using namespace Win11;
@@ -52,25 +56,101 @@ namespace
                       qRound(a.blue() + (b.blue() - a.blue()) * t));
     }
 
+    const QString kSegoeVariable = QStringLiteral("Segoe UI Variable");
+
     QString uiFamily()
     {
-        // Looked up once: the font database is not free to ask
+        // Looked up once: the font database is not free to ask. Windows 11's
+        // own type when the user has copied it from their Windows
         static const QString family = []()
         {
-            const QString noto = QStringLiteral("Noto Sans");
-            return QFontDatabase::hasFamily(noto) ? noto : QApplication::font().family();
+            for (const QString &name : { kSegoeVariable, QStringLiteral("Noto Sans") })
+            {
+                if (QFontDatabase::hasFamily(name))
+                    return name;
+            }
+            return QApplication::font().family();
         }();
         return family;
+    }
+
+    // DirectWrite lays more ink than FreeType on the pixels a glyph's edge
+    // crosses: the coverage Qt draws, in steps of 0.05, against the coverage
+    // of the same glyphs on Windows 11 (docs/windows7.md)
+    constexpr double kCoverage[] = { 0.000, 0.069, 0.165, 0.334, 0.399, 0.498, 0.598, 0.639, 0.683, 0.704, 0.750,
+                                     0.806, 0.812, 0.830, 0.847, 0.898, 0.910, 0.932, 0.937, 0.994, 1.000 };
+
+    const std::array<uchar, 256> &coverageTable()
+    {
+        static const std::array<uchar, 256> table = []()
+        {
+            std::array<uchar, 256> t {};
+            for (int i = 0; i < 256; ++i)
+            {
+                const double x = i / 255.0 * 20.0;
+                const int k = qMin(19, int(x));
+                t[i] = uchar(qRound((kCoverage[k] + (kCoverage[k + 1] - kCoverage[k]) * (x - k)) * 255.0));
+            }
+            return t;
+        }();
+        return table;
     }
 
     void paintItemPanel(QPainter &p, const QWidget *widget, const QRect &rect, QStyle::State state)
     {
         Win11::PaintItemPanel(p, widget, rect, state);
     }
+
+    //! The lists' headers: the plain lists (Details, Services), those with
+    //! totals (Processes, Users, App history) and the short one (Startup apps).
+    enum class HeaderKind { Plain, Totals, Short };
+
+    //! Windows 11's 9 px sort chevron on the dark theme, where its glyphs are
+    //! installed [TM11C]: the plain lists' at the top centre, the small one of
+    //! the others centred left of a 12 px margin, or 11 px into a column of
+    //! numbers, 2 px lower when descending. False: not drawn.
+    bool paintSortChevron(QPainter *p, const QHeaderView *header, const QRect &rect, bool ascending, HeaderKind kind, bool numeric)
+    {
+        using namespace Win11;
+        if (!Win7::AppTheme::IsDark() || !HasGlyphs())
+            return false;
+        const int size = Px(header, 9);
+        QPointF origin;
+        char16_t glyph;
+        if (kind == HeaderKind::Plain)
+        {
+            origin = QPointF(rect.left() + (rect.width() - size) / 2 + Px(header, 1), rect.top() - Px(header, 2));
+            glyph = ascending ? Glyph::SortUp : Glyph::SortDown;
+        } else
+        {
+            const int left = numeric ? rect.left() + Px(header, 11) : rect.left() + (rect.width() - Px(header, 20)) / 2;
+            const int top = (kind == HeaderKind::Short ? -2 : 4) + (ascending ? 0 : 2);
+            origin = QPointF(left, rect.top() + Px(header, top));
+            glyph = ascending ? Glyph::SortUpSmall : Glyph::SortDownSmall;
+        }
+        PaintGlyph(*p, header, origin, glyph, 9, header->palette().color(QPalette::ButtonText));
+        return true;
+    }
 }
 
 void Win11::PaintItemPanel(QPainter &p, const QWidget *widget, const QRect &rect, QStyle::State state)
 {
+    if (Win7::AppTheme::IsDark())
+    {
+        // Windows 11's flat fills with a 4 px corner, no border [TM11C]
+        const bool selected = state & QStyle::State_Selected;
+        const bool hover = state & QStyle::State_MouseOver;
+        if (!selected && !hover)
+            return;
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(selected && hover ? Colors::SubtleFillDeep() : Colors::SubtleFill());
+        const double radius = Px(widget, Metrics::NavRadius);
+        p.drawRoundedRect(QRectF(rect), radius, radius);
+        p.restore();
+        return;
+    }
     QStyleOptionViewItem opt;
     opt.initFrom(widget);
     opt.rect = rect;
@@ -95,7 +175,61 @@ QFont Win11::UiFont(const QWidget *widget, int pixels, QFont::Weight weight)
     QFont font(uiFamily());
     font.setPixelSize(Px(widget, pixels));
     font.setWeight(weight);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    if (font.family() == kSegoeVariable)
+    {
+        // Task Manager draws every size at the font's Text optical size, not
+        // one that follows the size (docs/windows7.md); the weight as asked
+        font.setVariableAxis(QFont::Tag("opsz"), 10.5f);
+        font.setVariableAxis(QFont::Tag("wght"), float(qBound(300, int(weight), 700)));
+    }
+#endif
     return font;
+}
+
+bool Win11::HasGlyphs()
+{
+    // Looked up once, as the text font
+    static const bool has = QFontDatabase::hasFamily(QStringLiteral("Segoe Fluent Icons"));
+    return has;
+}
+
+void Win11::PaintGlyph(QPainter &p, const QWidget *widget, const QPointF &origin, char16_t glyph, double pixels, const QColor &color)
+{
+    QFont font(QStringLiteral("Segoe Fluent Icons"));
+    font.setPixelSize(Px(widget, pixels));
+    font.setStyleStrategy(QFont::NoFontMerging);
+    // The glyph's coverage goes into a mask, is raised to Windows 11's and
+    // then filled with the colour. The font's ascent is its em: the baseline
+    // is a size below the top
+    const int em = font.pixelSize();
+    const QPoint corner(qFloor(origin.x()) - 2, qFloor(origin.y()) - 2);
+    const qreal ratio = p.device() ? p.device()->devicePixelRatioF() : 1.0;
+    QImage mask(QSize(em + 4, em + 4) * ratio, QImage::Format_Alpha8);
+    mask.setDevicePixelRatio(ratio);
+    mask.fill(Qt::transparent);
+    {
+        QPainter m(&mask);
+        m.setFont(font);
+        m.setPen(Qt::black);
+        m.drawText(origin - QPointF(corner) + QPointF(0, em), QString(QChar(glyph)));
+    }
+    const std::array<uchar, 256> &table = coverageTable();
+    for (int y = 0; y < mask.height(); ++y)
+    {
+        uchar *line = mask.scanLine(y);
+        for (int x = 0; x < mask.width(); ++x)
+            line[x] = table[line[x]];
+    }
+    QImage ink(mask.size(), QImage::Format_ARGB32_Premultiplied);
+    ink.setDevicePixelRatio(ratio);
+    ink.fill(color);
+    {
+        QPainter i(&ink);
+        i.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+        i.drawImage(0, 0, mask);
+    }
+    p.drawImage(corner, ink);
 }
 
 // ── Painting ──────────────────────────────────────────────────────────────────
@@ -148,6 +282,19 @@ QFont Win11::GroupHeadingFont(const QFont &base)
     else if (base.pixelSize() > 0)
         font.setPixelSize(qRound(base.pixelSize() * 11.0 / 9.0));
     return font;
+}
+
+void Win11::PaintExpander(QPainter &p, const QWidget *widget, double centre, double middle, bool expanded)
+{
+    if (!HasGlyphs())
+    {
+        PaintTriangle(p, centre - 3.0, middle + 0.5, expanded);
+        return;
+    }
+    // A 12 px chevron, its box 7 px above the row's middle [TM11C]
+    const QPointF origin(qRound(centre - Px(widget, 12) / 2.0), middle - Px(widget, 7));
+    PaintGlyph(p, widget, origin, expanded ? Glyph::Expanded : Glyph::Collapsed, 12,
+               widget->palette().color(QPalette::Text));
 }
 
 void Win11::PaintTriangle(QPainter &p, double left, double middle, bool expanded)
@@ -364,7 +511,7 @@ void ListDelegate::paintName(QPainter *painter, const QStyleOptionViewItem &opt,
     if (tree->model()->hasChildren(index))
     {
         const double centre = opt.rect.left() + Px(tree, Metrics::ExpanderCentre + shift) + 0.5;
-        PaintTriangle(*painter, centre - 3.0, middle + 0.5, tree->isExpanded(index));
+        PaintExpander(*painter, tree, centre, middle, tree->isExpanded(index));
     }
     const QSize icon = tree->iconSize();
     if (!opt.icon.isNull())
@@ -422,12 +569,18 @@ void CommandButton::paintEvent(QPaintEvent *)
     QStylePainter p(this);
     QStyleOptionToolButton opt;
     this->initStyleOption(&opt);
-    // The theme's tool button glass while hovered, pressed or open
-    if (this->isEnabled() && (opt.state & (QStyle::State_MouseOver | QStyle::State_Sunken | QStyle::State_On)))
+    // The theme's tool button glass while hovered, pressed or open; on the
+    // dark theme Windows 11's fills
+    const bool dark = Win7::AppTheme::IsDark();
+    const bool lit = opt.state & (QStyle::State_MouseOver | QStyle::State_Sunken | QStyle::State_On);
+    if (this->isEnabled() && lit && !dark)
         p.drawPrimitive(QStyle::PE_PanelButtonTool, opt);
+    else if (this->isEnabled() && lit)
+        PaintItemPanel(p, this, this->rect(), (opt.state & (QStyle::State_Sunken | QStyle::State_On))
+                                                ? QStyle::State_Selected | QStyle::State_MouseOver : QStyle::State_MouseOver);
 
     const QColor color = this->isEnabled() ? Colors::CommandText()
-                                           : this->palette().color(QPalette::Disabled, QPalette::ButtonText);
+                         : dark ? Colors::DisabledText() : this->palette().color(QPalette::Disabled, QPalette::ButtonText);
     const int middle = this->height() / 2;
     if (this->text().isEmpty())
     {
@@ -444,8 +597,11 @@ void CommandButton::paintEvent(QPaintEvent *)
     }
     const int pad = Px(this, Metrics::CommandPad);
     const int size = Px(this, 16);
-    this->icon().paint(&p, QRect(pad, middle - size / 2, size, size), Qt::AlignCenter,
-                       this->isEnabled() ? QIcon::Normal : QIcon::Disabled);
+    if (this->m_glyph && HasGlyphs())
+        PaintGlyph(p, this, QPointF(pad, middle - size / 2), this->m_glyph, 16, color);
+    else
+        this->icon().paint(&p, QRect(pad, middle - size / 2, size, size), Qt::AlignCenter,
+                           this->isEnabled() ? QIcon::Normal : QIcon::Disabled);
     const int left = pad + size + Px(this, Metrics::CommandGap);
     p.setPen(color);
     p.drawText(QRect(left, 0, this->width() - left, this->height()), Qt::AlignLeft | Qt::AlignVCenter, this->text());
@@ -478,7 +634,9 @@ SearchBox::SearchBox(QWidget *parent) : QLineEdit(parent)
     this->setFont(UiFont(this, Metrics::NavTextSize));
     this->setPlaceholderText(tr("Type a name, publisher, or PID to search"));
     this->setClearButtonEnabled(true);
+    this->setAttribute(Qt::WA_Hover);
     connect(this, &QLineEdit::textChanged, this, &SearchBox::updateLook);
+    connect(Win7::AppTheme::Instance(), &Win7::AppTheme::changed, this, &SearchBox::updateLook);
     this->updateLook();
 }
 
@@ -506,8 +664,41 @@ void SearchBox::placeText()
 
 void SearchBox::paintEvent(QPaintEvent *event)
 {
+    if (Win7::AppTheme::IsDark())
+    {
+        // Windows 11's box: a fill with 4 px corners inside a hairline whose
+        // top row is lighter, white at 6 %, 7 % and 9 % over the face; 8 %
+        // hovered; typed in, Windows' darker fill and its accent along the
+        // bottom. The resting box is measured [TM11C]
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QRectF outer(this->rect());
+        const double radius = Px(this, 4);
+        QPainterPath edge;
+        edge.addRoundedRect(outer, radius, radius);
+        QPainterPath inside;
+        inside.addRoundedRect(outer.adjusted(1, 1, -1, -1), radius - 1, radius - 1);
+        QLinearGradient line(0, outer.top() + 0.5, 0, outer.top() + 1.5);
+        line.setColorAt(0, QColor(255, 255, 255, 24));
+        line.setColorAt(1, QColor(255, 255, 255, 18));
+        p.fillPath(edge.subtracted(inside), line);
+        const bool typing = this->hasFocus();
+        p.fillPath(inside, typing ? QColor(30, 30, 30, 179) : QColor(255, 255, 255, this->underMouse() ? 21 : 15));
+        if (typing)
+        {
+            p.setClipPath(edge);
+            p.fillRect(QRectF(outer.left(), outer.bottom() - 1, outer.width(), 2), Colors::Accent());
+        }
+    }
     QLineEdit::paintEvent(event);
     QPainter p(this);
+    if (HasGlyphs())
+    {
+        // Windows 11's 12 px magnifier, its box 15 px in and 10 px down [TM11C]
+        PaintGlyph(p, this, QPointF(Px(this, 15), Px(this, 10)), Glyph::Search, 12,
+                   this->palette().color(QPalette::PlaceholderText));
+        return;
+    }
     const int size = Px(this, 16);
     const int centre = Px(this, Metrics::SearchIconCentre);
     this->m_icon.paint(&p, QRect(centre - size / 2, (this->height() - size) / 2, size, size), Qt::AlignCenter,
@@ -516,13 +707,32 @@ void SearchBox::paintEvent(QPaintEvent *event)
 
 void SearchBox::updateLook()
 {
-    // Windows 7's search prompt is in italics, the text typed is not
-    const bool empty = this->text().isEmpty();
+    // Windows 7's search prompt is in italics, the text typed is not;
+    // Windows 11's, which the dark theme follows, is upright
+    const bool dark = Win7::AppTheme::IsDark();
+    const bool italic = this->text().isEmpty() && !dark;
     QFont font = this->font();
-    if (font.italic() != empty)
+    if (font.italic() != italic)
     {
-        font.setItalic(empty);
+        font.setItalic(italic);
         this->setFont(font);
+    }
+    // The dark theme draws Windows 11's box itself (paintEvent), with its
+    // text white and its prompt and magnifier white at 77 % [TM11C]. A style
+    // sheet keeps the widget style's own box out: Kvantum draws it even
+    // without a frame
+    if (this->styleSheet().isEmpty() == dark)
+    {
+        QPalette palette;
+        if (dark)
+        {
+            palette = this->palette();
+            palette.setColor(QPalette::Text, Qt::white);
+            palette.setColor(QPalette::PlaceholderText, QColor(255, 255, 255, 197));
+        }
+        this->setPalette(palette);
+        this->setStyleSheet(dark ? QStringLiteral("QLineEdit { background: transparent; border: none; }") : QString());
+        this->placeText();
     }
 }
 
@@ -536,9 +746,9 @@ NavigationPane::NavigationPane(QWidget *parent) : QWidget(parent)
     this->setFont(UiFont(this, Metrics::NavTextSize));
 }
 
-void NavigationPane::AddEntry(int id, const QIcon &icon, const QString &text, bool bottom)
+void NavigationPane::AddEntry(int id, const QIcon &icon, char16_t glyph, const QString &text, bool bottom)
 {
-    this->m_entries.append({ id, icon, text, bottom });
+    this->m_entries.append({ id, icon, glyph, text, bottom });
     this->update();
 }
 
@@ -629,20 +839,22 @@ void NavigationPane::paintEvent(QPaintEvent *)
     QPainter p(this);
     p.fillRect(this->rect(), Colors::Face());
 
-    // The menu button: three lines 16 px wide
+    // The menu button: Windows 11's three lines as its animated icon leaves
+    // them, 14.7 px long and 0.87 px thick, from 12.7 px into the button and
+    // 13.1, 17.7 and 22.1 px down [TM11C]
     const QRect menu = this->menuRect();
     this->paintItem(p, menu, false, this->m_hover == -1, this->m_pressed == -1);
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
-    p.setPen(QPen(Colors::CommandText(), Px(this, 1), Qt::SolidLine, Qt::RoundCap));
-    const double left = Px(this, Metrics::NavIconLeft) + 0.5;
-    const double right = left + Px(this, 15);
-    const double top = menu.top() + Px(this, 13) + 0.5;
-    for (double y : { top, top + Px(this, 9) / 2.0, top + Px(this, 9) })
-        p.drawLine(QPointF(left, y), QPointF(right, y));
+    p.setPen(Qt::NoPen);
+    p.setBrush(Colors::CommandText());
+    const double scale = Px(this, 1000) / 1000.0;
+    for (double top : { 13.063, 17.749, 22.063 })
+        p.drawRect(QRectF(menu.left() + 12.676 * scale, menu.top() + top * scale, 14.719 * scale, 0.874 * scale));
     p.restore();
 
     const int iconSize = Px(this, 16);
+    const bool glyphs = HasGlyphs();
     for (int i = 0; i < this->m_entries.size(); ++i)
     {
         const Entry &entry = this->m_entries.at(i);
@@ -661,7 +873,17 @@ void NavigationPane::paintEvent(QPaintEvent *)
             p.drawRoundedRect(pill, pill.width() / 2.0, pill.width() / 2.0);
             p.restore();
         }
-        entry.Icon.paint(&p, QRect(Px(this, Metrics::NavIconLeft), middle - iconSize / 2, iconSize, iconSize));
+        if (glyphs && entry.Glyph == Glyph::Settings)
+        {
+            // Windows 11 animates its gear: 15 px is nearest, a pixel left
+            PaintGlyph(p, this, QPointF(Px(this, Metrics::NavIconLeft - 1), middle - iconSize / 2), entry.Glyph, 15, Colors::CommandText());
+        } else if (glyphs && entry.Glyph)
+        {
+            PaintGlyph(p, this, QPointF(Px(this, Metrics::NavIconLeft), middle - iconSize / 2), entry.Glyph, 16, Colors::CommandText());
+        } else
+        {
+            entry.Icon.paint(&p, QRect(Px(this, Metrics::NavIconLeft), middle - iconSize / 2, iconSize, iconSize));
+        }
         if (!this->m_expanded)
             continue;
         const int textLeft = Px(this, Metrics::NavTextLeft);
@@ -848,7 +1070,13 @@ void Win11::StylePlainTable(QTableView *view, const QIcon &fallback, int firstLa
     header->setFont(font);
     header->setFixedHeight(Px(view, Metrics::PlainHeader));
     if (auto *win7 = qobject_cast<Win7::HeaderView *>(header))
+    {
         win7->SetFirstLabelPad(firstLabelPad);
+        win7->SetSortPainter([win7](QPainter *p, const QRect &rect, int, bool ascending)
+        {
+            return paintSortChevron(p, win7, rect, ascending, HeaderKind::Plain, false);
+        });
+    }
     QHeaderView *rows = view->verticalHeader();
     rows->setMinimumSectionSize(Px(view, Metrics::PlainRow));
     rows->setDefaultSectionSize(Px(view, Metrics::PlainRow));
@@ -951,6 +1179,11 @@ void Card::paintEvent(QPaintEvent *)
 TotalsHeader::TotalsHeader(QWidget *parent) : Win7::HeaderView(parent)
 {
     this->setFont(UiFont(this, Metrics::TextSize));
+    this->SetSortPainter([this](QPainter *p, const QRect &rect, int logicalIndex, bool ascending)
+    {
+        const HeaderKind kind = this->m_height <= Metrics::ShortHeader ? HeaderKind::Short : HeaderKind::Totals;
+        return paintSortChevron(p, this, rect, ascending, kind, this->m_numeric.contains(logicalIndex));
+    });
 }
 
 TotalsHeader *TotalsHeader::Install(QTreeView *view)

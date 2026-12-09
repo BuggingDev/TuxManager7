@@ -105,8 +105,10 @@ Shell::Shell(OS::ProcessRefreshService *service, const SettingsActions &actions,
     const char *const icons[] = { "applications-system", "utilities-system-monitor", "document-open-recent",
                                   "media-playback-start", "system-users", "view-list-details",
                                   "preferences-system-services", "preferences-system" };
+    const char16_t glyphs[] = { Glyph::Processes, Glyph::Performance, Glyph::AppHistory, Glyph::Startup,
+                                Glyph::Users, Glyph::Details, Glyph::Services, Glyph::Settings };
     for (int page = 0; page < PageCount; ++page)
-        this->m_nav->AddEntry(page, QIcon::fromTheme(QLatin1String(icons[page])), this->pageName(page), page == PageSettings);
+        this->m_nav->AddEntry(page, QIcon::fromTheme(QLatin1String(icons[page])), glyphs[page], this->pageName(page), page == PageSettings);
     connect(this->m_nav, &NavigationPane::pageChosen, this, &Shell::setPage);
     connect(this->m_nav, &NavigationPane::menuButtonClicked, this, [this]()
     {
@@ -168,9 +170,10 @@ QString Shell::pageName(int page) const
 void Shell::buildCommands()
 {
     QStackedWidget *stack = this->m_card->Commands();
-    const auto add = [](QWidget *row, const char *icon, const QString &text)
+    const auto add = [](QWidget *row, const char *icon, char16_t glyph, const QString &text)
     {
         auto *button = new CommandButton(QIcon::fromTheme(QLatin1String(icon)), text, row);
+        button->SetGlyph(glyph);
         row->layout()->addWidget(button);
         return button;
     };
@@ -185,13 +188,13 @@ void Shell::buildCommands()
         this->m_rows[page] = row;
         if (page == PageSettings)
             continue;
-        CommandButton *run = add(row, "window-new", tr("Run new task"));
+        CommandButton *run = add(row, "window-new", Glyph::RunTask, tr("Run new task"));
         connect(run, &QToolButton::clicked, this, &Shell::runNewTaskRequested);
     }
 
     QWidget *row = this->m_rows[PageProcesses];
     row->layout()->addWidget(new CommandSeparator(row));
-    this->m_endTask = add(row, "process-stop", tr("End task"));
+    this->m_endTask = add(row, "process-stop", Glyph::EndTask, tr("End task"));
     connect(this->m_endTask, &QToolButton::clicked, this, [this]()
     {
         if (this->m_processes)
@@ -199,6 +202,7 @@ void Shell::buildCommands()
     });
     this->m_efficiency = new CommandButton(QIcon::fromTheme(QStringLiteral("preferences-system-power-management"),
                                                             QIcon::fromTheme(QStringLiteral("battery"))), tr("Efficiency mode"), row);
+    this->m_efficiency->SetGlyph(Glyph::Efficiency);
     row->layout()->addWidget(this->m_efficiency);
     this->m_efficiency->setCheckable(true);
     connect(this->m_efficiency, &QToolButton::clicked, this, [this]()
@@ -258,7 +262,7 @@ void Shell::buildCommands()
     // Users: Disconnect, Manage user accounts, then "More" [TM11]
     row = this->m_rows[PageUsers];
     row->layout()->addWidget(new CommandSeparator(row));
-    this->m_usersDisconnect = add(row, "system-lock-screen", tr("Disconnect"));
+    this->m_usersDisconnect = add(row, "system-lock-screen", Glyph::Disconnect, tr("Disconnect"));
     connect(this->m_usersDisconnect, &QToolButton::clicked, this, [this]()
     {
         if (this->m_users)
@@ -267,6 +271,7 @@ void Shell::buildCommands()
     this->m_usersManage = new CommandButton(QIcon::fromTheme(QStringLiteral("system-users"),
                                                              QIcon::fromTheme(QStringLiteral("user-identity"))),
                                             tr("Manage user accounts"), row);
+    this->m_usersManage->SetGlyph(Glyph::ManageAccounts);
     row->layout()->addWidget(this->m_usersManage);
     this->m_usersManage->setEnabled(ProcessesPage::CanManageAccounts());
     connect(this->m_usersManage, &QToolButton::clicked, this, []() { ProcessesPage::ManageAccounts(); });
@@ -277,19 +282,19 @@ void Shell::buildCommands()
     // Startup apps: Enable, Disable, Properties, then "More" [TM11]
     row = this->m_rows[PageStartup];
     row->layout()->addWidget(new CommandSeparator(row));
-    this->m_startupEnable = add(row, "dialog-ok-apply", tr("Enable"));
+    this->m_startupEnable = add(row, "dialog-ok-apply", Glyph::Enable, tr("Enable"));
     connect(this->m_startupEnable, &QToolButton::clicked, this, [this]()
     {
         if (this->m_startup)
             this->m_startup->SetSelectedEnabled(true);
     });
-    this->m_startupDisable = add(row, "dialog-cancel", tr("Disable"));
+    this->m_startupDisable = add(row, "dialog-cancel", Glyph::EndTask, tr("Disable"));
     connect(this->m_startupDisable, &QToolButton::clicked, this, [this]()
     {
         if (this->m_startup)
             this->m_startup->SetSelectedEnabled(false);
     });
-    this->m_startupProperties = add(row, "document-properties", tr("Properties"));
+    this->m_startupProperties = add(row, "document-properties", Glyph::Properties, tr("Properties"));
     connect(this->m_startupProperties, &QToolButton::clicked, this, [this]()
     {
         if (this->m_startup)
@@ -307,7 +312,7 @@ void Shell::buildCommands()
 
     row = this->m_rows[PageDetails];
     row->layout()->addWidget(new CommandSeparator(row));
-    this->m_detailsEnd = add(row, "process-stop", tr("End task"));
+    this->m_detailsEnd = add(row, "process-stop", Glyph::EndTask, tr("End task"));
     connect(this->m_detailsEnd, &QToolButton::clicked, this, [this]()
     {
         if (this->m_details)
@@ -322,26 +327,26 @@ void Shell::buildCommands()
 
     row = this->m_rows[PageServices];
     row->layout()->addWidget(new CommandSeparator(row));
-    this->m_serviceStart = add(row, "media-playback-start", tr("Start"));
+    this->m_serviceStart = add(row, "media-playback-start", Glyph::Start, tr("Start"));
     connect(this->m_serviceStart, &QToolButton::clicked, this, [this]()
     {
         if (this->m_services)
             this->m_services->ManageSelected(OS::ServiceHelper::UnitAction::Start);
     });
-    this->m_serviceStop = add(row, "media-playback-stop", tr("Stop"));
+    this->m_serviceStop = add(row, "media-playback-stop", Glyph::Stop, tr("Stop"));
     connect(this->m_serviceStop, &QToolButton::clicked, this, [this]()
     {
         if (this->m_services)
             this->m_services->ManageSelected(OS::ServiceHelper::UnitAction::Stop);
     });
-    this->m_serviceRestart = add(row, "view-refresh", tr("Restart"));
+    this->m_serviceRestart = add(row, "view-refresh", Glyph::Restart, tr("Restart"));
     connect(this->m_serviceRestart, &QToolButton::clicked, this, [this]()
     {
         if (this->m_services)
             this->m_services->ManageSelected(OS::ServiceHelper::UnitAction::Restart);
     });
     row->layout()->addWidget(new CommandSeparator(row));
-    CommandButton *openServices = add(row, "preferences-system-services", tr("Open services"));
+    CommandButton *openServices = add(row, "preferences-system-services", Glyph::OpenServices, tr("Open services"));
     connect(openServices, &QToolButton::clicked, this, &Shell::servicesWindowRequested);
     more(row, [this](QMenu *menu)
     {

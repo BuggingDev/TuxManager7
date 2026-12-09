@@ -350,6 +350,12 @@ HeaderView::HeaderView(QWidget *parent) : QHeaderView(Qt::Horizontal, parent)
     this->setTextElideMode(Qt::ElideRight);
 }
 
+void HeaderView::SetSortPainter(const SortPainter &painter)
+{
+    this->m_sortPainter = painter;
+    this->viewport()->update();
+}
+
 void HeaderView::copySettings(const QHeaderView *old)
 {
     if (!old)
@@ -395,12 +401,14 @@ void HeaderView::paintSection(QPainter *painter, const QRect &rect, int logicalI
     painter->setClipRect(rect, Qt::IntersectClip);
     style->drawControl(QStyle::CE_HeaderSection, &opt, painter, this);
     // Hover and pressed keep the look of the theme
-    if (sorted && !(opt.state & (QStyle::State_MouseOver | QStyle::State_Sunken)))
+    const bool ascending = this->sortIndicatorOrder() == Qt::AscendingOrder;
+    const bool own = sorted && this->m_sortPainter && this->m_sortPainter(painter, rect, logicalIndex, ascending);
+    if (sorted && !own && !(opt.state & (QStyle::State_MouseOver | QStyle::State_Sunken)))
         paintSortedBackground(painter, rect);
 
     this->paintLabel(painter, rect, logicalIndex, opt, text);
-    if (sorted)
-        paintSortArrow(painter, rect, this->sortIndicatorOrder() == Qt::AscendingOrder);
+    if (sorted && !own)
+        paintSortArrow(painter, rect, ascending);
     painter->restore();
 }
 
