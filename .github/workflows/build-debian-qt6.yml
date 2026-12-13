@@ -3,6 +3,7 @@ name: Build (Debian Qt6)
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 jobs:
   build:
