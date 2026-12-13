@@ -358,11 +358,13 @@ void AppTheme::Start()
     const QString saved = settings.value(QStringLiteral("Win7/Theme")).toString();
     this->m_mode = saved == QLatin1String("Dark") ? ModeDark
                  : saved == QLatin1String("System") ? ModeSystem : ModeLight;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this]
     {
         if (this->m_mode == ModeSystem)
             this->apply();
     });
+#endif
     this->apply();
 }
 
@@ -378,9 +380,15 @@ void AppTheme::SetMode(Mode mode)
 
 void AppTheme::apply()
 {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    const bool systemDark = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
+#else
+    // Qt 6.4 (Debian 12) has no color scheme query; the default palette's
+    // window colour is the system's own light/dark choice there.
+    const bool systemDark = QGuiApplication::palette().color(QPalette::Window).lightness() < 128;
+#endif
     const bool dark = this->m_mode == ModeDark
-                      || (this->m_mode == ModeSystem
-                          && QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark);
+                      || (this->m_mode == ModeSystem && systemDark);
     const bool first = !this->m_applied;
     this->m_applied = true;
     if (dark == AppTheme::s_dark && (!first || !dark))

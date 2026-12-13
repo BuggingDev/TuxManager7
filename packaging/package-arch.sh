@@ -105,7 +105,7 @@ build() {
 package() {
     cd "\${srcdir}/TuxManager-${APP_VERSION}"
 
-    install -Dm755 "build/tux-manager" "\${pkgdir}/usr/bin/tux-manager"
+    install -Dm755 "build/taskmgr" "\${pkgdir}/usr/bin/taskmgr"
     install -Dm644 README.md "\${pkgdir}/usr/share/doc/\${pkgname}/README.md"
     install -Dm644 LICENSE "\${pkgdir}/usr/share/licenses/\${pkgname}/LICENSE"
     install -Dm644 packaging/data/io.github.benapetr.TuxManager.desktop \
