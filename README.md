@@ -1,5 +1,7 @@
 # TuxManager7
 
+[![Türkçe](https://img.shields.io/badge/T%C3%BCrk%C3%A7e-c62828?style=for-the-badge)](README.tr.md)
+
 The Windows 7 Task Manager for Linux. TuxManager7 is a fork of
 [Tux Manager](https://github.com/benapetr/TuxManager) by Petr Bena that copies
 the Windows 7 Task Manager: the same six tabs, menus, columns, buttons,
@@ -11,6 +13,9 @@ lists, switches, tiles and keeps windows on top through KWin.
 
 It can also take the layout of the Windows 11 Task Manager in the same
 Windows 7 look, and both layouts have a dark theme.
+
+In the Windows 7 Processes tab, use **Ctrl+Shift+C** or **Copy process IDs**
+to copy the selected process IDs as a space-separated list.
 
 Every text, default and measurement it copies has a source:
 [docs/windows7.md](docs/windows7.md).
