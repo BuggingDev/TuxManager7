@@ -124,6 +124,8 @@ Shell::Shell(OS::ProcessRefreshService *service, const SettingsActions &actions,
     });
 
     this->buildCommands();
+    // Reuse snapshots from the other process pages even before History is opened.
+    this->ensurePage(PageAppHistory);
 
     // The search box filters the page; Ctrl+F, Ctrl+E and F3 go to it
     connect(this->m_search, &QLineEdit::textChanged, this, &Shell::applySearch);

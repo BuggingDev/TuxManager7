@@ -181,6 +181,15 @@ to the pixel on a 1530×870 px window.
   (`systemd-analyze` "firmware") [SDA]. Without UEFI timings it is not shown.
   "Not measured" is what Windows shows for an app whose startup has not been
   timed [TWC].
+  Enable **Measure startup impact at sign-in** on the Startup apps page to
+  collect CPU time and block I/O from systemd user autostart services on
+  cgroup v2. The sampler runs once a second for 15 seconds, then exits.
+  Hover over an impact rating for the last measurement and timestamp.
+  High means over 1 second of CPU time or over 3 MiB of I/O. Medium starts
+  at 300 ms or 300 KiB. When I/O is unavailable the rating uses CPU alone.
+  Services that exit before sampling or run outside the user app slice may
+  stay unmeasured. Disabling collection removes the sampler's autostart
+  entry and keeps the last report in `$XDG_CACHE_HOME/taskmgr/startup.json`.
 - Users: one row per signed-in user, with the user's picture and the user's
   apps and processes under it [TM11]. The picture is the AccountsService icon
   or `~/.face`.
@@ -256,9 +265,12 @@ Windows 11 layout:
   file location. Details and Services: their context menu.
 - Copy writes the title, the model, the facts and the figures, one per line,
   the values after a tab.
-- Processes: there is no Network column, because Linux does not count network
-  use per process without root. Other users' processes are grouped as
-  "System processes", where Windows has "Windows processes".
+- Processes samples accessible TCP sockets with iproute2's ss and GPU
+  engine times from DRM fdinfo. Rates require two samples of the same
+  PID, start time and counter. A dash means no comparable samples.
+  TCP covers acknowledged and received bytes on unshared sockets. UDP and
+  connections that close between samples are omitted. GPU shows the busiest
+  observed engine of a DRM client. Neither column measures system totals.
 - Heat map: the shades between Windows' pale yellow and orange [W8], the
   bright blue and the red of the dark theme, and red from 90 %. Disk cells
   are full at 100 MB/s. In App history the shades are relative to the app
@@ -279,10 +291,11 @@ Windows 11 layout:
     Virtualization is Enabled with `/dev/kvm`, Disabled with only the vmx or
     svm flag, and Not capable without them. Inside a virtual machine the
     line is "Virtual machine: Yes", as in Windows.
-- App history: Linux keeps no history of apps that have ended, so the page
-  shows the current user's running apps since they started, with CPU time,
-  Disk read and Disk written. "Delete usage history" starts counting again;
-  the new start is kept until Task Manager closes.
+- App history sums observed CPU time and disk bytes for the current user's
+  recognized apps on the Processes, Users and App history pages. Apps that
+  exit between snapshots may be missed. Daily totals in local QSettings
+  survive restarts for 30 days by default. Select session only, 1, 7, 30
+  or 90 days. Delete usage history clears the totals after confirmation.
 - Users: Disconnect locks the user's sessions (`loginctl lock-session`).
   Manage user accounts opens the Users page of KDE System Settings or of
   GNOME Settings.

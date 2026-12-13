@@ -26,6 +26,8 @@
 #include <QDateTime>
 #include <QHash>
 #include <QPair>
+#include <QMap>
+#include <QElapsedTimer>
 #include <QWidget>
 
 class QTimer;
@@ -43,10 +45,7 @@ namespace Win11
     class ListTree;
     class TotalsHeader;
 
-    //! The App history page of Windows 11: what each of the user's apps has
-    //! used. Linux keeps no history of apps that have ended, so it covers
-    //! the running apps since they started, or since "Delete usage history"
-    //! (docs/windows7.md).
+    //! Per-user daily totals from snapshots observed by Task Manager.
     class AppHistoryPage : public QWidget
     {
         Q_OBJECT
@@ -55,11 +54,12 @@ namespace Win11
             enum Column { ColName = 0, ColCpuTime, ColDiskRead, ColDiskWritten, ColCount };
 
             AppHistoryPage(OS::ProcessRefreshService *service, OS::AppRegistry *registry, QWidget *parent = nullptr);
+            ~AppHistoryPage() override;
             void SetActive(bool active);
             void SetInterval(int ms);
             void RefreshNow();
             void SetFilterText(const QString &text);
-            void SaveSettings() const;
+            void SaveSettings();
             //! Counting starts again from now, for the apps that run.
             void DeleteHistory();
 
@@ -70,12 +70,30 @@ namespace Win11
             void applyFilter();
             void updateCaption();
 
-            //! What a process had used when the history was deleted
+            void loadUsage();
+            void saveUsage();
+            void pruneUsage();
+            struct Usage
+            {
+                QString Name;
+                QString Icon;
+                quint64 Ticks { 0 };
+                double Read { 0 };
+                double Written { 0 };
+            };
+            QMap<QDate, QHash<QString, Usage>> m_days;
+            int m_retention { 30 };
+            QElapsedTimer m_flush;
+            bool m_saveFailed { false };
+            bool m_dirty { false };
+            bool m_initialized { false };
+            // Previous counters for the same live process.
             struct Used
             {
                 quint64 Ticks { 0 };
                 quint64 Read { 0 };
                 quint64 Written { 0 };
+                bool HasIO { false };
             };
             //! A process: its PID and start time
             using ProcessKey = QPair<qint64, quint64>;

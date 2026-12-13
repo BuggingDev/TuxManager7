@@ -198,6 +198,11 @@ void ProcessesWidget::setupTable()
     }
 
     tv->setModel(this->m_proxy);
+    auto *copyPids = new QAction(this);
+    copyPids->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C));
+    copyPids->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    this->addAction(copyPids);
+    connect(copyPids, &QAction::triggered, this, &ProcessesWidget::copySelectedPidsToClipboard);
     tv->sortByColumn(CFG->ProcessListSortColumn, static_cast<Qt::SortOrder>(CFG->ProcessListSortOrder));
 
     QHeaderView *hv = tv->horizontalHeader();
@@ -710,6 +715,9 @@ void ProcessesWidget::FillProcessMenu(QMenu *menu)
     // Windows 7 order: Open File Location, End Process, End Process Tree,
     // Set Priority, Set Affinity..., Properties, Go to Service(s)
     menu->addAction(tr("&Open File Location"), this, [pid]() { Win7::ProcessActions::OpenFileLocation(pid); })->setEnabled(any);
+    menu->addAction(tr("Copy process IDs") + QLatin1Char('\t')
+                    + QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C).toString(QKeySequence::NativeText),
+                    this, &ProcessesWidget::copySelectedPidsToClipboard)->setEnabled(any);
     menu->addSeparator();
     menu->addAction(tr("&End Process"), this, [this, pid, name]()
     {

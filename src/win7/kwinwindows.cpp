@@ -269,13 +269,13 @@ namespace
 
     const char WINDOW_PROCESSES_SCRIPT[] = R"JS(
 (function () {
-    var all = workspace.windowList(), pids = [];
+    var all = workspace.windowList(), pids = new Set();
     for (var i = 0; i < all.length; ++i) {
         var w = all[i];
-        if (w.normalWindow && !w.skipTaskbar && w.pid > 0 && pids.indexOf(w.pid) < 0)
-            pids.push(w.pid);
+        if (w.normalWindow && !w.skipTaskbar && w.pid > 0)
+            pids.add(w.pid);
     }
-    callDBus(%1, %2, "io.github.buggingdev.TaskManager7", "WindowProcesses", pids.join(","));
+    callDBus(%1, %2, "io.github.buggingdev.TaskManager7", "WindowProcesses", Array.from(pids).join(","));
 })();
 )JS";
 
@@ -287,14 +287,13 @@ namespace
 (function () {
     var last = null;
     function send(gone) {
-        var all = workspace.windowList(), pids = [];
+        var all = workspace.windowList(), pids = new Set();
         for (var i = 0; i < all.length; ++i) {
             var w = all[i];
-            if (w !== gone && w.normalWindow && !w.skipTaskbar && w.pid > 0 && pids.indexOf(w.pid) < 0)
-                pids.push(w.pid);
+            if (w !== gone && w.normalWindow && !w.skipTaskbar && w.pid > 0)
+                pids.add(w.pid);
         }
-        pids.sort(function (a, b) { return a - b; });
-        var text = pids.join(",");
+        var text = Array.from(pids).sort(function (a, b) { return a - b; }).join(",");
         if (text === last)
             return;
         last = text;

@@ -24,6 +24,11 @@
 #include "../os/appregistry.h"
 
 #include <QHeaderView>
+#include <QComboBox>
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QMessageBox>
 #include <QKeyEvent>
 #include <QLocale>
 #include <QMouseEvent>
@@ -58,6 +63,7 @@ namespace Win11
 
             void SetTexts(const QString &caption, const QString &link)
             {
+                setAccessibleName(caption + QStringLiteral(". ") + link);
                 this->m_caption = caption;
                 this->m_link = link;
                 this->update();
@@ -191,6 +197,33 @@ AppHistoryPage::AppHistoryPage(OS::ProcessRefreshService *service, OS::AppRegist
     this->m_note = new HistoryNote(this);
     this->m_note->Activated = [this]() { this->DeleteHistory(); };
     layout->addWidget(this->m_note);
+    auto *retention = new QComboBox(this);
+    retention->setAccessibleName(tr("Usage history retention"));
+    retention->addItem(tr("This session only"), 0);
+    for (int days : {1, 7, 30, 90})
+        retention->addItem(tr("Keep usage for %1 days").arg(days), days);
+    const int index = retention->findData(QSettings().value("Usage/Days", 30).toInt());
+    retention->setCurrentIndex(index < 0 ? 3 : index);
+    m_retention = retention->currentData().toInt();
+    loadUsage();
+    connect(retention, &QComboBox::activated, this, [this, retention](int) {
+        const int next = retention->currentData().toInt();
+        if (next < m_retention && QMessageBox::question(this, tr("Usage history"),
+            tr("Delete stored history outside the new retention period?")) != QMessageBox::Yes)
+        {
+            retention->setCurrentIndex(retention->findData(m_retention));
+            return;
+        }
+        m_retention = next;
+        QSettings().setValue("Usage/Days", next);
+        if (!next)
+            m_days.clear();
+        pruneUsage();
+        m_dirty = true;
+        saveUsage();
+        RefreshNow();
+    });
+    layout->addWidget(retention);
     this->updateCaption();
 
     this->m_tree = new ListTree(this);
@@ -267,58 +300,128 @@ void AppHistoryPage::startRefresh(bool force)
 
 void AppHistoryPage::onSnapshot(int consumer, quint64 token, const QList<OS::Process> &processes, int, qlonglong)
 {
-    if (consumer != static_cast<int>(OS::ProcessRefreshService::Consumer::Win11AppHistory) || token != this->m_token)
+    using Consumer = OS::ProcessRefreshService::Consumer;
+    if (consumer == int(Consumer::Win11AppHistory))
+    {
+        if (token != m_token)
+            return;
+        m_inFlight = false;
+    }
+    else if (consumer != int(Consumer::Win11Processes) && consumer != int(Consumer::Win11Users))
         return;
-    this->m_inFlight = false;
-    if (this->m_active)
-        this->rebuild(processes);
+    rebuild(processes);
+}
+
+AppHistoryPage::~AppHistoryPage()
+{
+    saveUsage();
+}
+
+void AppHistoryPage::pruneUsage()
+{
+    const auto cutoff = QDate::currentDate().addDays(1 - qMax(1, m_retention));
+    while (m_retention && !m_days.isEmpty() && m_days.firstKey() < cutoff)
+    {
+        m_days.erase(m_days.begin());
+        m_dirty = true;
+    }
+    m_since = m_days.isEmpty() ? QDateTime::currentDateTime() : m_days.firstKey().startOfDay();
+}
+
+void AppHistoryPage::loadUsage()
+{
+    if (!m_retention)
+        return;
+    const auto rows = QJsonDocument::fromJson(QSettings().value("Usage/Totals").toByteArray()).array();
+    for (const auto &row : rows)
+    {
+        const auto fields = row.toArray();
+        if (fields.size() != 7)
+            continue;
+        const QDate day = QDate::fromString(fields.at(0).toString(), Qt::ISODate);
+        if (!day.isValid() || day > QDate::currentDate())
+            continue;
+        m_days[day][fields.at(1).toString()] = {fields.at(2).toString(), fields.at(3).toString(),
+            quint64(fields.at(4).toInteger()), fields.at(5).toDouble(), fields.at(6).toDouble()};
+    }
+    pruneUsage();
+}
+
+void AppHistoryPage::saveUsage()
+{
+    if (!m_dirty)
+        return;
+    QSettings settings;
+    QJsonArray rows;
+    if (m_retention)
+        for (auto day = m_days.cbegin(); day != m_days.cend(); ++day)
+            for (auto it = day->cbegin(); it != day->cend(); ++it)
+                rows.append(QJsonArray{day.key().toString(Qt::ISODate), it.key(), it->Name, it->Icon,
+                                       qint64(it->Ticks), it->Read, it->Written});
+    if (rows.isEmpty())
+        settings.remove("Usage/Totals");
+    else
+        settings.setValue("Usage/Totals", QJsonDocument(rows).toJson(QJsonDocument::Compact));
+    settings.sync();
+    m_dirty = settings.status() != QSettings::NoError;
+    m_saveFailed = m_dirty;
+    updateCaption();
+    m_flush.start();
 }
 
 void AppHistoryPage::rebuild(const QList<OS::Process> &processes)
 {
     QList<OS::Process> list = processes;
-    this->m_registry->Annotate(list);
-
-    // One row per application: the user's processes that belong to one
-    struct Usage
-    {
-        QString Icon;
-        quint64 Ticks { 0 };
-        double  Read { 0.0 };
-        double  Written { 0.0 };
-    };
-    QHash<QString, Usage> apps;
-    const uid_t me = ::getuid();
-    // After "Delete usage history", what each process had used then is
-    // taken off; processes that have ended leave the baseline
-    const bool deleting = this->m_deletePending;
-    this->m_deletePending = false;
+    m_registry->Annotate(list);
+    pruneUsage();
+    const bool deleting = m_deletePending;
+    m_deletePending = false;
     QHash<ProcessKey, Used> baseline;
+    const auto today = QDate::currentDate();
     for (const OS::Process &p : std::as_const(list))
     {
-        if (p.UID != me || p.Description.isEmpty())
+        if (p.UID != ::getuid() || p.Description.isEmpty())
             continue;
         const ProcessKey key(p.PID, p.StartTimeTicks);
-        Used before;
+        const auto before = m_baseline.value(key);
+        Used now {p.CPUTicks, p.IOReadBytes, p.IOWriteBytes, p.IOTotalsAvailable};
+        baseline.insert(key, now);
         if (deleting)
-            before = { p.CPUTicks, p.IOReadBytes, p.IOWriteBytes };
-        else
-            before = this->m_baseline.value(key);
-        if (deleting || this->m_baseline.contains(key))
-            baseline.insert(key, before);
-        Usage &u = apps[p.Description];
-        if (u.Icon.isEmpty())
-            u.Icon = p.IconName;
-        u.Ticks += p.CPUTicks - qMin(p.CPUTicks, before.Ticks);
-        u.Read += double(p.IOReadBytes - qMin(p.IOReadBytes, before.Read));
-        u.Written += double(p.IOWriteBytes - qMin(p.IOWriteBytes, before.Written));
+            continue;
+        // Do not recount a running process on every launch of Task Manager.
+        const auto id = p.Name + QChar(0x1f) + p.Description;
+        auto &u = m_days[today][id];
+        u.Name = p.Description;
+        u.Icon = p.IconName;
+        if (!m_initialized)
+            continue;
+        const auto ticks = now.Ticks - qMin(now.Ticks, before.Ticks);
+        const bool usable = now.HasIO && (before.HasIO || !m_baseline.contains(key));
+        const auto read = usable ? now.Read - qMin(now.Read, before.Read) : 0;
+        const auto written = usable ? now.Written - qMin(now.Written, before.Written) : 0;
+        u.Ticks += ticks;
+        u.Read += double(read);
+        u.Written += double(written);
+        m_dirty |= ticks || read || written;
     }
-    this->m_baseline.swap(baseline);
-    if (deleting)
-    {
-        this->m_since = QDateTime::currentDateTime();
-        this->updateCaption();
-    }
+    m_initialized = true;
+    m_baseline.swap(baseline);
+    if (!m_flush.isValid() || m_flush.elapsed() >= 15000)
+        saveUsage();
+    if (!m_active)
+        return;
+    updateCaption();
+    QHash<QString, Usage> apps;
+    for (const auto &day : std::as_const(m_days))
+        for (auto it = day.cbegin(); it != day.cend(); ++it)
+        {
+            auto &u = apps[it.key()];
+            u.Name = it->Name;
+            u.Icon = it->Icon;
+            u.Ticks += it->Ticks;
+            u.Read += it->Read;
+            u.Written += it->Written;
+        }
 
     // Shades relative to the app that used the most (a choice, docs/windows7.md)
     static const long ticksPerSecond = qMax(1L, sysconf(_SC_CLK_TCK));
@@ -337,17 +440,18 @@ void AppHistoryPage::rebuild(const QList<OS::Process> &processes)
     QSet<QString> seen;
     for (auto it = apps.cbegin(); it != apps.cend(); ++it)
     {
-        const QString &name = it.key();
+        const QString &name = it->Name;
         const Usage &u = it.value();
-        seen.insert(name);
-        QTreeWidgetItem *item = this->m_items.value(name);
+        seen.insert(it.key());
+        QTreeWidgetItem *item = this->m_items.value(it.key());
         if (!item)
         {
             item = new Item();
             for (int c : { int(ColCpuTime), int(ColDiskRead), int(ColDiskWritten) })
                 item->setData(c, Qt::TextAlignmentRole, static_cast<int>(Qt::AlignRight | Qt::AlignVCenter));
             this->m_tree->addTopLevelItem(item);
-            this->m_items.insert(name, item);
+            this->m_items.insert(it.key(), item);
+            item->setToolTip(ColName, it.key().section(QChar(0x1f), 0, 0));
         }
         const qint64 seconds = qint64(u.Ticks / quint64(ticksPerSecond));
         item->setText(ColName, name);
@@ -381,7 +485,14 @@ void AppHistoryPage::rebuild(const QList<OS::Process> &processes)
 
 void AppHistoryPage::DeleteHistory()
 {
-    // Counting starts again with the next snapshot
+    if (QMessageBox::question(this, tr("Usage history"), tr("Delete all recorded usage history?")) != QMessageBox::Yes)
+        return;
+    m_days.clear();
+    m_items.clear();
+    m_tree->clear();
+    m_dirty = true;
+    pruneUsage();
+    saveUsage();
     this->m_deletePending = true;
     this->RefreshNow();
 }
@@ -389,9 +500,9 @@ void AppHistoryPage::DeleteHistory()
 void AppHistoryPage::updateCaption()
 {
     const QString caption = this->m_since.isValid()
-        ? tr("Resource usage since %1 for the current user account.").arg(QLocale().toString(this->m_since, QLocale::ShortFormat))
-        : tr("Resource usage of the running apps since they started, for the current user account.");
-    this->m_note->SetTexts(caption, tr("Delete usage history"));
+        ? tr("Observed usage since %1").arg(QLocale().toString(this->m_since.date(), QLocale::ShortFormat))
+        : tr("Usage observed by Task Manager");
+    this->m_note->SetTexts(m_saveFailed ? tr("Could not save usage history") : caption, tr("Delete usage history"));
 }
 
 void AppHistoryPage::SetFilterText(const QString &text)
@@ -407,8 +518,9 @@ void AppHistoryPage::applyFilter()
         item->setHidden(!needle.isEmpty() && !item->data(0, RoleSearch).toString().contains(needle));
 }
 
-void AppHistoryPage::SaveSettings() const
+void AppHistoryPage::SaveSettings()
 {
+    saveUsage();
     QSettings s;
     s.beginGroup(QStringLiteral("Win7"));
     s.setValue(QLatin1String(SETTINGS_HEADER), this->m_header->saveState());

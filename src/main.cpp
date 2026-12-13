@@ -23,6 +23,7 @@
 #include "globals.h"
 #include "win7/apptheme.h"
 #include "win7/kwinwindows.h"
+#include "win11/startupimpact.h"
 
 #include <QApplication>
 #include <QDBusConnection>
@@ -54,6 +55,11 @@ static void print_help()
 
 int main(int argc, char *argv[])
 {
+    if (argc == 2 && strcmp(argv[1], "--measure-startup") == 0)
+    {
+        QCoreApplication app(argc, argv);
+        return StartupImpact::Measure();
+    }
     // Handle --help / --version before constructing QApplication so they
     // are usable from a terminal without a display server present.
     for (int i = 1; i < argc; ++i)

@@ -57,6 +57,10 @@ void ProcessRefreshWorker::fetch(int consumer,
     Process::Counts totals;
     QList<Process> fresh = Process::LoadAll(opts, &totals);
 
+    using Consumer = ProcessRefreshService::Consumer;
+    if (consumer == int(Consumer::Win11Processes) || consumer == int(Consumer::Win11Users))
+        m_activity.Sample(fresh);
+
     if (periodJiffies > 0)
     {
         const double periodPerCpu = static_cast<double>(periodJiffies) / this->m_numCpus;

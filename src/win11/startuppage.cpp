@@ -18,6 +18,11 @@
  */
 
 #include "startuppage.h"
+#include "startupimpact.h"
+#include <QCheckBox>
+#include <QLabel>
+#include <QDateTime>
+#include <QSignalBlocker>
 
 #include "win11widgets.h"
 #include "../win7/processactions.h"
@@ -252,6 +257,22 @@ StartupPage::StartupPage(QWidget *parent) : QWidget(parent)
     auto *bios = new BiosNote(this);
     layout->addWidget(bios);
     queryFirmwareTime(bios);
+    auto *measure = new QCheckBox(tr("Measure startup impact at sign-in (15 seconds)"), this);
+    measure->setChecked(QFile::exists(StartupImpact::AutostartPath()));
+    measure->setToolTip(tr("Requires systemd user autostart services and cgroup v2. Results appear after the next sign-in."));
+    layout->addWidget(measure);
+    m_coverage = new QLabel(this);
+    m_coverage->setWordWrap(true);
+    layout->addWidget(m_coverage);
+    connect(measure, &QCheckBox::toggled, this, [this, measure](bool enabled) {
+        QString error;
+        if (!StartupImpact::SetEnabled(enabled, error))
+        {
+            const QSignalBlocker block(measure);
+            measure->setChecked(!enabled);
+            QMessageBox::warning(this, tr("Startup impact"), error);
+        }
+    });
 
     this->m_tree = new ListTree(this);
     this->m_tree->setColumnCount(ColCount);
@@ -411,12 +432,18 @@ void StartupPage::reload()
     this->m_entries.clear();
     QSet<QString> seen;
     const QStringList dirs = this->directories();
+    const QJsonObject results = StartupImpact::Load();
+    const auto date = QDateTime::fromSecsSinceEpoch(results.value(QStringLiteral("measuredAt")).toInteger());
+    const QString stamp = QLocale().toString(date, QLocale::ShortFormat);
+    const bool older = results.value(QStringLiteral("olderBoot")).toBool();
+    int enabled = 0, observed = 0, measured = 0, missingIo = 0;
+    const QString sampler = QFileInfo(StartupImpact::AutostartPath()).fileName();
     for (const QString &dir : dirs)
     {
         const QStringList files = QDir(dir).entryList({ QStringLiteral("*.desktop") }, QDir::Files | QDir::Readable, QDir::Name);
         for (const QString &file : files)
         {
-            if (seen.contains(file))
+            if (file == sampler || seen.contains(file))
                 continue;
             seen.insert(file);
             Entry entry;
@@ -441,18 +468,55 @@ void StartupPage::reload()
         item->setText(ColCommand, e.Command);
         item->setText(ColStatus, e.Enabled ? tr("Enabled") : tr("Disabled"));
         // Windows shows this until it has measured a start [TWC]
-        item->setText(ColImpact, tr("Not measured"));
+        const auto metrics = results.value(e.File).toObject();
+        int rank = 0;
+        if (!e.Enabled)
+            item->setText(ColImpact, tr("None"));
+        else if (!metrics.contains(QStringLiteral("ms")))
+        {
+            rank = 1;
+            item->setText(ColImpact, metrics.isEmpty() ? tr("Not measured") : tr("CPU unavailable"));
+            item->setToolTip(ColImpact, metrics.isEmpty() ? tr("No matching user autostart service was observed.")
+                                                        : tr("Observed, but no CPU counter was readable."));
+        }
+        else
+        {
+            const double cpu = metrics.value(QStringLiteral("ms")).toDouble();
+            const double bytes = metrics.value(QStringLiteral("bytes")).toDouble(-1);
+            rank = cpu > 1000 || bytes > 3 * 1024 * 1024 ? 4
+                 : cpu >= 300 || bytes >= 300 * 1024 ? 3 : 2;
+            item->setText(ColImpact, rank == 4 ? tr("High") : rank == 3 ? tr("Medium") : tr("Low"));
+            const QString io = bytes < 0 ? tr("Unavailable") : QLocale().formattedDataSize(qint64(bytes));
+
+            item->setToolTip(ColImpact, tr("CPU %1 ms\nDisk I/O %2\n%3")
+                .arg(QLocale().toString(cpu, 'f', 1), io, QLocale().toString(date, QLocale::ShortFormat)));
+        }
+        if (e.Enabled)
+        {
+            ++enabled;
+            observed += !metrics.isEmpty();
+            measured += metrics.contains(QStringLiteral("ms"));
+            missingIo += metrics.contains(QStringLiteral("ms")) && !metrics.contains(QStringLiteral("bytes"));
+            if (!metrics.isEmpty())
+                item->setToolTip(ColImpact, item->toolTip(ColImpact) + tr("\nSamples: %1").arg(metrics.value(QStringLiteral("observations")).toInt()));
+        }
         item->setToolTip(ColCommand, e.Command);
         item->setData(ColName, RoleSort, e.Name.toLower());
         item->setData(ColCommand, RoleSort, e.Command.toLower());
         item->setData(ColStatus, RoleSort, item->text(ColStatus));
-        item->setData(ColImpact, RoleSort, QString());
+        item->setData(ColImpact, RoleSort, QString::number(rank));
         item->setData(0, RoleIndex, i);
         item->setData(0, RoleSearch, (e.Name + QLatin1Char('\n') + e.Command + QLatin1Char('\n') + e.File).toLower());
         this->m_tree->addTopLevelItem(item);
         if (e.File == selectedFile)
             reselect = item;
     }
+    m_coverage->setText(!results.contains(QStringLiteral("measuredAt"))
+        ? tr("No sign-in report yet. Enable measurement, sign in and refresh after 15 seconds.")
+        : tr("%1 · %2 · Measured %3 of %4 observed · %5 enabled · %6 without disk I/O counters")
+            .arg(stamp, older ? tr("Earlier boot") : tr("Latest report"))
+            .arg(measured).arg(observed).arg(enabled).arg(missingIo));
+    m_coverage->setToolTip(tr("Counts refer to enabled entries matched by desktop file name. Short-lived apps and apps outside the systemd user app slice may be missed. CPU alone determines the rating when disk data is missing."));
     this->m_tree->setSortingEnabled(sorting);
     if (reselect)
         this->m_tree->setCurrentItem(reselect);

@@ -55,7 +55,7 @@ namespace Win11
 
         public:
             enum Column { ColName = 0, ColStatus, ColCpu, ColMemory, ColDisk, ColType, ColPid, ColProcessName,
-                          ColCommandLine, ColCount };
+                          ColCommandLine, ColTcp, ColGpu, ColCount };
             //! Processes, or the Users page: each user with the sums of
             //! their processes, and their processes by name under them [TM11].
             enum Mode { ModeProcesses = 0, ModeUsers };

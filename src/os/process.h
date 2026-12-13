@@ -75,6 +75,8 @@ namespace OS
             bool    IsKernelThread{ false };   ///< True when PF_KTHREAD flag is set in /proc/pid/stat flags field
             quint64 IOReadBytes   { 0 };      ///< Cumulative bytes read from storage since start.
             quint64 IOWriteBytes  { 0 };      ///< Cumulative bytes written to storage since start.
+            double  TcpBps { -1.0 };
+            double  GpuPercent { -1.0 };
             double  IOReadBps     { 0.0 };    ///< Calculated externally after two samples.
             double  IOWriteBps    { 0.0 };    ///< Calculated externally after two samples.
             bool    IOTotalsAvailable { false }; ///< True when /proc/pid/io totals were read.

@@ -25,6 +25,7 @@
 #include <QWidget>
 
 class QFileSystemWatcher;
+class QLabel;
 class QTimer;
 class QTreeWidget;
 
@@ -77,6 +78,7 @@ namespace Win11
             bool readEntry(const QString &path, Entry &entry) const;
             bool writeEnabled(const Entry &entry, bool enabled, QString *error) const;
 
+            QLabel             *m_coverage;
             ListTree           *m_tree;
             TotalsHeader       *m_header;
             QFileSystemWatcher *m_watcher;

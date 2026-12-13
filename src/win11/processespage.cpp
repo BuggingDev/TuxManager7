@@ -78,6 +78,7 @@ namespace
         {
             case ProcessesPage::ColName:        return users ? 215 : 234;
             case ProcessesPage::ColStatus:      return 120;
+            case ProcessesPage::ColTcp:         return 115;
             case ProcessesPage::ColType:        return 150;
             case ProcessesPage::ColPid:         return 50;
             case ProcessesPage::ColProcessName: return 200;
@@ -177,14 +178,14 @@ ProcessesPage::ProcessesPage(OS::ProcessRefreshService *service, OS::AppRegistry
     this->m_tree = new ListTree(this);
     this->m_tree->setColumnCount(ColCount);
     this->m_tree->setHeaderLabels({ users ? tr("User") : tr("Name"), tr("Status"), tr("CPU"), tr("Memory"), tr("Disk"),
-                                    tr("Type"), tr("PID"), tr("Process name"), tr("Command line") });
+                                    tr("Type"), tr("PID"), tr("Process name"), tr("Command line"), tr("Network (TCP)"), tr("GPU") });
     this->m_header = TotalsHeader::Install(this->m_tree);
     // The Users page's header is 2 px shorter, its names 2 px higher [TM11]
     if (users)
         this->m_header->SetMetrics(Metrics::ListHeader - 2, Metrics::HeaderNameBaseline - 2);
     this->m_header->setStretchLastSection(false);
     this->m_header->setSectionsMovable(true);
-    for (int c : { int(ColCpu), int(ColMemory), int(ColDisk), int(ColPid) })
+    for (int c : { int(ColCpu), int(ColMemory), int(ColDisk), int(ColTcp), int(ColGpu), int(ColPid) })
         this->m_header->SetNumeric(c);
     QAbstractItemDelegate *plain = this->m_tree->itemDelegate();
     this->m_tree->setItemDelegate(new Delegate(this->m_tree));
@@ -368,7 +369,7 @@ QTreeWidgetItem *ProcessesPage::ensureItem(const QString &key, QTreeWidgetItem *
             item->setData(0, LevelRole, -1);
         } else
         {
-            for (int c : { int(ColCpu), int(ColMemory), int(ColDisk), int(ColPid) })
+            for (int c : { int(ColCpu), int(ColMemory), int(ColDisk), int(ColTcp), int(ColGpu), int(ColPid) })
                 item->setData(c, Qt::TextAlignmentRole, static_cast<int>(Qt::AlignRight | Qt::AlignVCenter));
         }
     }
@@ -502,6 +503,8 @@ void ProcessesPage::rebuild()
     {
         double cpu = 0.0;
         double disk = 0.0;
+        double tcp = -1, gpu = -1;
+        int knownTcp = 0, knownGpu = 0;
         quint64 memory = 0;
         int suspended = 0;
         int low = 0;
@@ -514,6 +517,16 @@ void ProcessesPage::rebuild()
             const OS::Process &p = all.at(i);
             cpu += OS::Process::Win7CpuValue(p.CPUPercent);
             memory += p.PrivateKb();
+            if (p.TcpBps >= 0)
+            {
+                tcp = qMax(0.0, tcp) + p.TcpBps;
+                ++knownTcp;
+            }
+            if (p.GpuPercent >= 0)
+            {
+                gpu = qMax(gpu, p.GpuPercent);
+                ++knownGpu;
+            }
             if (!p.IOPermissionDenied)
             {
                 diskKnown = true;
@@ -543,6 +556,12 @@ void ProcessesPage::rebuild()
         item->setText(ColCpu, cpuText(cpu));
         item->setText(ColMemory, memoryText(memory));
         item->setText(ColDisk, diskKnown ? diskText(disk) : QString());
+        item->setText(ColTcp, knownTcp ? tr("%1 Mbps").arg(tcp * 8e-6, 0, 'f', 2) : QStringLiteral("—"));
+        item->setText(ColGpu, knownGpu ? tr("%1%").arg(gpu, 0, 'f', 1) : QStringLiteral("—"));
+        item->setToolTip(ColTcp, tr("TCP received and acknowledged bytes from ss. %1/%2 processes measured. — means no usable sample.").arg(knownTcp).arg(count));
+        item->setToolTip(ColGpu, tr("Busiest observed DRM client engine. %1/%2 processes measured. — means no usable sample.").arg(knownGpu).arg(count));
+        item->setData(ColTcp, RoleSort, tcp);
+        item->setData(ColGpu, RoleSort, gpu);
         item->setText(ColType, types.at(group));
         item->setText(ColPid, single ? QString::number(first.PID) : QString());
         item->setText(ColProcessName, first.Name);

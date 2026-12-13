@@ -41,6 +41,7 @@ SOURCES += \
     os/proc.cpp \
     os/appregistry.cpp \
     os/process.cpp \
+    os/processactivity.cpp \
     os/processrefreshservice.cpp \
     os/processtreemodel.cpp \
     os/processmodel.cpp \
@@ -80,6 +81,7 @@ SOURCES += \
     win11/settingspage.cpp \
     win11/shell.cpp \
     win11/startuppage.cpp \
+    win11/startupimpact.cpp \
     win11/win11widgets.cpp
 
 HEADERS += \
@@ -115,6 +117,7 @@ HEADERS += \
     os/proc.h \
     os/appregistry.h \
     os/process.h \
+    os/processactivity.h \
     os/processrefreshservice.h \
     os/processtreemodel.h \
     os/processmodel.h \
@@ -154,6 +157,7 @@ HEADERS += \
     win11/settingspage.h \
     win11/shell.h \
     win11/startuppage.h \
+    win11/startupimpact.h \
     win11/win11widgets.h
 
 FORMS += \
